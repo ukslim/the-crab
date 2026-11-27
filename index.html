@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The Crab</title>
+<style>
+  html,body{margin:0;height:100%;background:#111;color:#eee;font-family:system-ui,sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#111}
+  #start button{font-size:2rem;padding:1rem 2.5rem;cursor:pointer}
+  #debug{position:fixed;left:8px;bottom:8px;font:12px monospace;background:#000a;padding:6px 8px;display:none;white-space:pre}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="start"><button id="play">▶ The Crab</button></div>
+<div id="debug"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

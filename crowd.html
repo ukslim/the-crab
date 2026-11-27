@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The Crab: crowd</title>
+<style>
+  html,body{margin:0;background:#efe6d2;color:#2a1a14;font:13px system-ui,sans-serif}
+  #wrap{display:grid;grid-template-columns:300px 1fr;height:100vh}
+  #panel{overflow:auto;padding:12px 14px;background:#f8f1e0;border-right:1px solid #d8cbb0}
+  #panel h2{font-size:13px;margin:14px 0 6px;text-transform:uppercase;letter-spacing:.06em;color:#8a6a45}
+  #panel label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:3px 0}
+  #panel select,#panel input[type=number]{width:140px}
+  #panel button{margin:3px 4px 3px 0}
+  #stage{display:grid;grid-template-rows:1fr 190px 230px;min-height:0}
+  canvas{display:block;width:100%;height:100%;min-height:0}
+  #grid{cursor:pointer;border-top:1px solid #d8cbb0}
+  #mouths{border-top:1px solid #d8cbb0}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="panel"></div>
+  <div id="stage">
+    <canvas id="main"></canvas>
+    <canvas id="mouths"></canvas>
+    <canvas id="grid"></canvas>
+  </div>
+</div>
+<script type="module" src="/src/crowd/demo.ts"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>The Crab: render to video</title>
+<style>
+  body{margin:0;background:#222;color:#eee;font:14px system-ui,sans-serif}
+  #bar{padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  canvas{display:block;width:min(100vw,1280px);margin:0 auto;background:#000}
+  input{width:5em}
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>fps <input id="fps" value="24"></label>
+  <label>width <input id="w" value="1920"></label>
+  <label>height <input id="h" value="1080"></label>
+  <label>from (s) <input id="t0" value="0"></label>
+  <label>to (s) <input id="t1" value=""></label>
+  <button id="go">Render to render/the-crab.mp4</button>
+  <span id="status">Needs the dev server (npm run dev) and ffmpeg on the PATH.</span>
+</div>
+<canvas id="c"></canvas>
+<script type="module" src="/src/export.ts"></script>
+</body>
+</html>

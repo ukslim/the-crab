@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Scenery demo</title>
+<style>
+  html,body{margin:0;height:100%;background:#111;color:#eee;font:13px system-ui,sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #panel{position:fixed;top:10px;right:10px;width:250px;background:#0d0f1ccc;border-radius:8px;padding:10px 12px;backdrop-filter:blur(4px);box-shadow:0 4px 18px #0006}
+  #panel.hidden > :not(.head){display:none}
+  #panel .head{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin-bottom:6px}
+  #panel .head button{font-size:11px}
+  #panel label{display:flex;align-items:center;gap:6px;margin:4px 0}
+  #panel input[type=range]{flex:1}
+  #panel .val{width:34px;text-align:right;font-variant-numeric:tabular-nums}
+  #panel fieldset{border:1px solid #fff2;border-radius:6px;margin:8px 0 4px;padding:4px 8px;display:grid;grid-template-columns:1fr 1fr}
+  #panel legend{opacity:.7;font-size:11px}
+  #panel button{cursor:pointer}
+  #stats{opacity:.6;font:11px monospace;margin-top:6px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <div class="head"><span>Scenery</span><button id="hide">hide</button></div>
+  <label>dayness <input id="dayness" type="range" min="0" max="1" step="0.001" value="1" /><span class="val" id="daynessV"></span></label>
+  <label>energy <input id="energy" type="range" min="0" max="1" step="0.01" value="0.6" /><span class="val" id="energyV"></span></label>
+  <label><input id="autobeat" type="checkbox" checked /> auto beat (125 BPM)</label>
+  <label><input id="jitter" type="checkbox" checked /> paper jitter</label>
+  <label><input id="placeholders" type="checkbox" checked /> placeholder figures</label>
+  <label><input id="paused" type="checkbox" /> pause clock</label>
+  <button id="sweep">play day to night (30 s)</button>
+  <fieldset id="layers"><legend>layers</legend></fieldset>
+  <div id="stats"></div>
+</div>
+<script type="module" src="/src/scenery/demo.ts"></script>
+</body>
+</html>
