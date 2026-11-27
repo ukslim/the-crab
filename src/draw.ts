@@ -12,7 +12,12 @@ export interface Renderer {
   info(t: number): string;
   /** Audio time at which the picture fades to the end card. */
   endTime: number;
+  /** Total running time: the fade to the end card completes, then the card holds (past the end of the audio). */
+  length: number;
 }
+
+/** Seconds for the fade to the end card, and how long the finished card then holds. */
+const END_FADE = 1.5, END_HOLD = 1;
 
 /**
  * Pure function of audio time -> pixels. Visuals are stepped at the shot list's fps, with the
@@ -30,12 +35,13 @@ export function makeRenderer(tl: Timeline, sl: ShotList): Renderer {
     const anchorBeat = Math.max(Math.floor(gbRaw), sl.shots[i].at);
     const tA = timeOfBeat(tl.grid, anchorBeat);
     const ts = tA + Math.floor(Math.max(0, tt - tA) * fps) / fps;
-    const end = t >= endTime ? Math.min(1, (t - endTime) / 1.5) : 0;
+    const end = t >= endTime ? Math.min(1, (t - endTime) / END_FADE) : 0;
     return { i, ts, gb: beatAt(tl.grid, ts), end: Math.round(end * 12) / 12 };
   }
 
   return {
     endTime,
+    length: endTime + END_FADE + END_HOLD,
     key(t) {
       const s = step(t);
       return `${s.i}|${s.ts.toFixed(4)}|${s.end}`;
@@ -58,12 +64,12 @@ export function makeRenderer(tl: Timeline, sl: ShotList): Renderer {
   };
 }
 
-/** The end: fade to a sheet of paper with Clawdia on it. */
+/** The end: fade to Clawdia alone on white. */
 function drawEndCard(ctx: CanvasRenderingContext2D, w: number, h: number, a: number) {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = a;
-  ctx.fillStyle = '#f3ead8';
+  ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
   const s = Math.min(w, h) / 900;
   drawClawdia(ctx, w / 2, h * 0.52, s, { ...CLAWDIA_REST, poles: false, clawUp: 0.8, clawOpen: 0.6, lookY: 0.2 });

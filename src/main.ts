@@ -26,7 +26,10 @@ const renderer = makeRenderer(tl, sl);
 const audio = new Audio(tl.audio);
 audio.preload = 'auto';
 const songEnd = tl.sections[tl.sections.length - 1].end;
-const duration = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : songEnd);
+const audioEnd = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : songEnd);
+/** The video runs past the song: after the audio ends, the end card finishes fading in and holds. */
+const total = () => Math.max(audioEnd(), renderer.length);
+const duration = total;
 
 // ---- icons
 const svg = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -44,7 +47,7 @@ const ICON = {
 for (const s of tl.sections.slice(1)) {
   const t = document.createElement('div');
   t.className = 'tick';
-  t.style.left = `${(s.start / songEnd) * 100}%`;
+  t.style.left = `${(s.start / renderer.length) * 100}%`;
   rail.append(t);
 }
 const sectionAt = (t: number) => {
@@ -65,26 +68,58 @@ function resize() {
 new ResizeObserver(resize).observe(player);
 resize();
 
-// ---- playback
+// ---- playback clock: the audio while the song plays, then a timer for the silent tail (end card)
 let started = false;
+/** Set while in the silent tail after the audio: the tail time, and when it was last resumed (or null if paused). */
+let tail: { t: number; since: number | null } | null = null;
+const now = () => {
+  if (!tail) return audio.currentTime;
+  const t = tail.t + (tail.since === null ? 0 : (performance.now() - tail.since) / 1000);
+  return Math.min(t, total());
+};
+const isPaused = () => (tail ? tail.since === null : audio.paused);
+const atEnd = () => now() >= total() - 0.05;
+
+function showAgain() {
+  big.innerHTML = `${ICON.replay.replace('<svg', '<svg style="width:1em;height:1em;vertical-align:-.12em;fill:currentColor"')} Again`;
+  big.hidden = false;
+  big.style.top = '80%'; // below the crab on the end card
+  showControls();
+}
 function play() {
-  if (audio.ended || audio.currentTime >= duration() - 0.05) audio.currentTime = 0;
   started = true;
   big.hidden = true;
-  void audio.play();
+  big.style.top = '';
+  if (atEnd()) { tail = null; audio.currentTime = 0; }
+  if (tail) { tail.since = performance.now(); showControls(); }
+  else void audio.play();
 }
-const toggle = () => (audio.paused ? play() : audio.pause());
+function pause() {
+  if (tail) { tail = { t: now(), since: null }; showControls(); }
+  else audio.pause();
+}
+const toggle = () => (isPaused() ? play() : pause());
 big.onclick = play;
 pp.onclick = toggle;
 canvas.onclick = () => { if (started) toggle(); else play(); };
 canvas.ondblclick = () => toggleFullscreen();
-audio.addEventListener('ended', () => { big.innerHTML = `${ICON.replay.replace('<svg', '<svg style="width:1em;height:1em;vertical-align:-.12em;fill:currentColor"')} Again`; big.hidden = false; showControls(); });
+// When the song ends, carry on with the timer through the end card's fade and hold.
+audio.addEventListener('ended', () => { tail = { t: audioEnd(), since: performance.now() }; });
 audio.addEventListener('canplaythrough', () => loadingEl.remove(), { once: true });
 audio.addEventListener('error', () => { loadingEl.textContent = 'Could not load the song.'; });
 
 function seek(t: number) {
-  audio.currentTime = Math.max(0, Math.min(duration() - 0.01, t));
-  if (started && audio.currentTime < duration() - 0.05) big.hidden = true; // hide "Again" after seeking back
+  t = Math.max(0, Math.min(total(), t));
+  const wasPaused = isPaused();
+  if (t < audioEnd() - 0.01) {
+    tail = null;
+    audio.currentTime = t;
+    if (!wasPaused && audio.paused) void audio.play();
+  } else {
+    audio.pause();
+    tail = { t, since: wasPaused ? null : performance.now() };
+  }
+  if (started && !atEnd()) big.hidden = true; // hide "Again" after seeking back
 }
 
 // After a mouse click, drop focus from the button so Space means play/pause, not "click it again".
@@ -132,7 +167,7 @@ let idleTimer = 0;
 function showControls() {
   player.classList.remove('idle');
   clearTimeout(idleTimer);
-  idleTimer = window.setTimeout(() => { if (!audio.paused && !dragging) player.classList.add('idle'); }, 2500);
+  idleTimer = window.setTimeout(() => { if (!isPaused() && !dragging) player.classList.add('idle'); }, 2500);
 }
 player.addEventListener('pointermove', showControls);
 player.addEventListener('pointerdown', showControls);
@@ -141,16 +176,92 @@ audio.addEventListener('play', showControls);
 
 // ---- debug overlay (D) and marks (B, C): tools for checking timing
 const marks: number[] = [];
+const params = new URLSearchParams(location.search);
+/** ?slowdown=ms adds busy work to every live frame, to test the "struggling" nudge on a fast machine. */
+const slowdown = +(params.get('slowdown') ?? 0);
+
+// ---- Live / YouTube switch
+const YT_ID = 'xD7kA0Fjwpg';
+type Mode = 'live' | 'youtube';
+const ytBox = $('yt');
+const modeBtns: Record<Mode, HTMLButtonElement> = { live: $<HTMLButtonElement>('mode-live'), youtube: $<HTMLButtonElement>('mode-youtube') };
+let mode: Mode = 'live';
+function setMode(m: Mode, opts: { autoplay?: boolean; remember?: boolean } = {}) {
+  const at = Math.floor(now());
+  mode = m;
+  if (opts.remember !== false) localStorage.setItem('crab-mode', m);
+  for (const k of Object.keys(modeBtns) as Mode[]) modeBtns[k].setAttribute('aria-pressed', String(k === m));
+  player.classList.toggle('yt', m === 'youtube');
+  if (m === 'youtube') {
+    pause();
+    hideNudge();
+    if (document.fullscreenElement) void document.exitFullscreen();
+    // Privacy-enhanced embed; start where the live version had got to.
+    const q = new URLSearchParams({ rel: '0', playsinline: '1', autoplay: opts.autoplay ? '1' : '0' });
+    if (at > 1 && at < total() - 1) q.set('start', String(at));
+    ytBox.hidden = false;
+    ytBox.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${YT_ID}?${q}" title="The Crab (YouTube)"
+      allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`;
+  } else {
+    ytBox.innerHTML = ''; // stops the YouTube player
+    ytBox.hidden = true;
+    lastKey = '';
+    showControls();
+  }
+}
+modeBtns.live.onclick = () => setMode('live');
+modeBtns.youtube.onclick = () => setMode('youtube', { autoplay: started });
+
+// ---- "struggling" nudge: watch how many paper frames per second the live render actually shows.
+// The picture steps at 12 fps (more around beats), so a healthy machine draws at least 12 new frames
+// per second of song. Sustained rates well below that mean frames are being skipped.
+const nudge = $('nudge');
+let nudgeDismissed = sessionStorage.getItem('crab-nudge') === 'dismissed';
+function hideNudge() { nudge.hidden = true; }
+$('nudge-yt').onclick = () => setMode('youtube', { autoplay: true });
+$('nudge-stay').onclick = () => { nudgeDismissed = true; sessionStorage.setItem('crab-nudge', 'dismissed'); hideNudge(); };
+const PERF_WINDOW = 3000, PERF_WARMUP = 2000, MIN_FPS = 8.5;
+let perf = { from: 0, wall0: 0, song0: 0, drawn: 0, slowWindows: 0 };
+/** Start a fresh measurement after a warm-up (after play, seek, a hidden tab or a hiccup). */
+function resetPerf(warm = PERF_WARMUP) { perf = { from: performance.now() + warm, wall0: 0, song0: 0, drawn: 0, slowWindows: perf.slowWindows }; }
+document.addEventListener('visibilitychange', () => resetPerf());
+audio.addEventListener('play', () => resetPerf());
+audio.addEventListener('seeking', () => resetPerf());
+let lastRaf = 0;
+function watchPerf(drew: boolean, t: number) {
+  const wall = performance.now();
+  const gap = wall - lastRaf;
+  lastRaf = wall;
+  if (mode !== 'live' || isPaused() || tail || document.hidden || nudgeDismissed || !nudge.hidden) return;
+  if (gap > 1000) { resetPerf(500); return; } // e.g. the tab was in the background
+  if (wall < perf.from) return;
+  if (!perf.wall0) { perf.wall0 = wall; perf.song0 = t; perf.drawn = 0; return; }
+  if (drew) perf.drawn++;
+  if (wall - perf.wall0 < PERF_WINDOW) return;
+  const fps = perf.drawn / Math.max(0.001, t - perf.song0);
+  perf.slowWindows = fps < MIN_FPS ? perf.slowWindows + 1 : 0;
+  if (debugEl.style.display === 'block') console.info(`[crab] live render: ${fps.toFixed(1)} frames per song-second`);
+  perf.wall0 = 0;
+  if (perf.slowWindows >= 2) { nudge.hidden = false; perf.slowWindows = 0; }
+}
 
 // ---- frame loop: redraw only when the stepped paper frame changes
 let uiKey = '', iconKey = '';
+let shownAgain = false;
 function frame() {
-  const t = audio.currentTime;
+  if (tail && tail.since !== null && atEnd()) tail = { t: total(), since: null };
+  const t = now();
+  if (started && atEnd() && isPaused()) { if (!shownAgain) { shownAgain = true; showAgain(); } }
+  else shownAgain = false;
+  if (mode === 'youtube') { requestAnimationFrame(frame); return; }
   const key = renderer.key(t);
-  if (key !== lastKey) {
+  const drew = key !== lastKey;
+  if (drew) {
     renderer.render(ctx, canvas.width, canvas.height, t);
+    if (slowdown) { const until = performance.now() + slowdown; while (performance.now() < until) { /* simulate a slow device */ } }
     lastKey = key;
   }
+  watchPerf(drew, t);
   const d = duration();
   const f = Math.min(1, t / d);
   const bufEnd = audio.buffered.length ? audio.buffered.end(audio.buffered.length - 1) : 0;
@@ -165,11 +276,11 @@ function frame() {
   }
   // Swap button icons only when their state changes: replacing a button's contents between
   // mousedown and mouseup swallows the click.
-  const icons = `${audio.paused}|${audio.muted || audio.volume === 0}|${!!document.fullscreenElement}`;
+  const icons = `${isPaused()}|${audio.muted || audio.volume === 0}|${!!document.fullscreenElement}`;
   if (icons !== iconKey) {
     iconKey = icons;
-    pp.innerHTML = audio.paused ? ICON.play : ICON.pause;
-    pp.title = audio.paused ? 'Play (Space)' : 'Pause (Space)';
+    pp.innerHTML = isPaused() ? ICON.play : ICON.pause;
+    pp.title = isPaused() ? 'Play (Space)' : 'Pause (Space)';
     muteBtn.innerHTML = audio.muted || audio.volume === 0 ? ICON.muted : ICON.vol;
     fsBtn.innerHTML = document.fullscreenElement ? ICON.unfs : ICON.fs;
   }
@@ -186,28 +297,32 @@ requestAnimationFrame(frame);
 addEventListener('keydown', e => {
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (mode === 'youtube') return; // YouTube's player has its own keys
   const k = e.key.toLowerCase();
   if (e.code === 'Space' || k === 'k') { toggle(); e.preventDefault(); }
-  else if (e.code === 'ArrowLeft') { seek(audio.currentTime - 5); e.preventDefault(); }
-  else if (e.code === 'ArrowRight') { seek(audio.currentTime + 5); e.preventDefault(); }
+  else if (e.code === 'ArrowLeft') { seek(now() - 5); e.preventDefault(); }
+  else if (e.code === 'ArrowRight') { seek(now() + 5); e.preventDefault(); }
   else if (e.code === 'Home') seek(0);
-  else if (k === ',') seek(audio.currentTime - beatLength(tl.grid, beatAt(tl.grid, audio.currentTime)));
-  else if (k === '.') seek(audio.currentTime + beatLength(tl.grid, beatAt(tl.grid, audio.currentTime)));
+  else if (k === ',') seek(now() - beatLength(tl.grid, beatAt(tl.grid, now())));
+  else if (k === '.') seek(now() + beatLength(tl.grid, beatAt(tl.grid, now())));
   else if (k === 'm') audio.muted = !audio.muted;
   else if (k === 'f') toggleFullscreen();
   else if (k === 'd') debugEl.style.display = debugEl.style.display === 'block' ? 'none' : 'block';
-  else if (k === 'b') marks.push(audio.currentTime);
+  else if (k === 'b') marks.push(now());
   else if (k === 'c') void navigator.clipboard.writeText(JSON.stringify(marks.map(x => +x.toFixed(3))));
   else return;
   showControls();
 });
 
 // Seek with ?t=seconds (handy for checking a shot without listening from the top).
-const qt = new URLSearchParams(location.search).get('t');
+const qt = params.get('t');
 if (qt) {
   audio.currentTime = +qt;
   audio.addEventListener('loadedmetadata', () => { audio.currentTime = +qt; }, { once: true });
 }
+// ?mode=youtube (or the last choice) opens straight into the YouTube player.
+const startMode = params.get('mode') ?? localStorage.getItem('crab-mode');
+if (startMode === 'youtube') setMode('youtube', { remember: params.get('mode') === null });
 showControls();
 // Expose for debugging / screenshots.
 (window as unknown as { crab: unknown }).crab = { audio, renderer, canvas };
