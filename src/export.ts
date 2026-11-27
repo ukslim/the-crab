@@ -15,8 +15,9 @@ const [tl, sl]: [Timeline, ShotList] = await Promise.all([
   fetch('shots.json').then(r => r.json()),
 ]);
 const renderer = makeRenderer(tl, sl);
-const songEnd = tl.sections[tl.sections.length - 1].end;
-$('t1').value = songEnd.toFixed(2);
+// Default to the full running time, which outlasts the audio (the end card's fade and hold).
+$('t1').value = renderer.length.toFixed(3);
+const outName = new URLSearchParams(location.search).get('name') ?? 'the-crab';
 
 async function run() {
   const fps = +$('fps').value, w = +$('w').value, h = +$('h').value;
@@ -24,7 +25,7 @@ async function run() {
   canvas.width = w;
   canvas.height = h;
   const n = Math.ceil((t1 - t0) * fps);
-  await fetch(`/__render/start?fps=${fps}&w=${w}&h=${h}&t0=${t0}&frames=${n}`, { method: 'POST' });
+  await fetch(`/__render/start?fps=${fps}&w=${w}&h=${h}&t0=${t0}&frames=${n}&name=${encodeURIComponent(outName)}`, { method: 'POST' });
   const started = performance.now();
   for (let i = 0; i < n; i++) {
     const t = t0 + i / fps;

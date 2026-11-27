@@ -43,7 +43,9 @@ function renderPipe(): Plugin {
               '-y', '-loglevel', 'error',
               '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${q('w', '1920')}x${q('h', '1080')}`, '-framerate', q('fps', '24'), '-i', '-',
               '-ss', q('t0', '0'), '-i', here('public/the-crab.mp3'),
-              '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
+              // apad: the picture runs past the song (end card), so pad the audio with silence and
+              // let -shortest end the file with the last video frame.
+              '-map', '0:v', '-map', '1:a', '-af', 'apad', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p',
               '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', tmp,
             ]);
             ff.stderr.on('data', d => server.config.logger.warn(`[render] ${d}`));

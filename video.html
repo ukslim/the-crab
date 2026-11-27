@@ -7,19 +7,39 @@
 <meta name="description" content="The Crab: a paper-puppet music video, drawn live in your browser." />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
 <style>
-  :root { --paper: #efe4cc; --ink: #2a1a14; --accent: #e8452a; --bar: #140f18; }
+  :root { --head: 48px; --paper: #efe4cc; --ink: #2a1a14; --accent: #e8452a; --bar: #140f18; }
   html, body { margin: 0; height: 100%; background: #0d0a10; color: #f4ecdb; font: 14px/1.3 system-ui, sans-serif; overflow: hidden; }
-  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-  #player { position: relative; width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; background: #000; user-select: none; -webkit-user-select: none; }
+  #wrap { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #stagebox { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #player { position: relative; width: min(100vw, calc((100vh - var(--head)) * 16 / 9)); aspect-ratio: 16 / 9; background: #000; user-select: none; -webkit-user-select: none; }
   #player canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #player.idle { cursor: none; }
 
-  /* Top bar: back link and title. */
-  #top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 14px; padding: 12px 16px 28px;
-         background: linear-gradient(#000a, #0000); transition: opacity .3s; }
-  #top a { color: #f4ecdb; text-decoration: none; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #0006; }
+  /* Header above the player: back link, title, and the Live / YouTube switch. */
+  #top { height: var(--head); flex: none; display: flex; align-items: center; gap: 14px; padding: 0 14px; box-sizing: border-box; }
+  #top a { color: #f4ecdb; text-decoration: none; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #ffffff14; }
   #top a:hover { background: var(--accent); }
   #top .t { opacity: .8; }
+  #top .grow { flex: 1; }
+  #modes { display: inline-flex; background: #ffffff14; border-radius: 999px; padding: 3px; }
+  #modes button { border: 0; background: none; color: #f4ecdb; font: 600 13px system-ui, sans-serif; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+  #modes button[aria-pressed="true"] { background: var(--paper); color: var(--ink); }
+  #modes button:not([aria-pressed="true"]):hover { background: #ffffff1f; }
+  #modes .hint { font-weight: 400; opacity: .6; }
+
+  /* YouTube mode: the embed replaces the live canvas and its controls. */
+  #yt { position: absolute; inset: 0; }
+  #yt iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #player.yt > :not(#yt) { display: none !important; }
+
+  /* Nudge when the live render can't keep up. */
+  #nudge { position: absolute; left: 50%; top: 14px; transform: translateX(-50%) rotate(-.6deg); max-width: min(560px, 92%); box-sizing: border-box;
+           background: var(--paper); color: var(--ink); border-radius: 6px; padding: 10px 12px 10px 14px; box-shadow: 5px 7px 0 #0008;
+           display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; z-index: 5; }
+  #nudge[hidden] { display: none; }
+  #nudge p { margin: 0; flex: 1 1 240px; }
+  #nudge button { font: 600 13px system-ui, sans-serif; border-radius: 4px; padding: 6px 10px; cursor: pointer; border: 1px solid #2a1a1440; background: #fff; color: var(--ink); }
+  #nudge button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 
   /* Big centre button (start, and replay at the end). */
   #big { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-2deg); border: 0; cursor: pointer;
@@ -31,7 +51,7 @@
   /* Bottom controls. */
   #controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 34px 14px 10px; background: linear-gradient(#0000, #000c);
               transition: opacity .3s; }
-  #player.idle #controls, #player.idle #top { opacity: 0; pointer-events: none; }
+  #player.idle #controls { opacity: 0; pointer-events: none; }
   #track { position: relative; height: 18px; cursor: pointer; touch-action: none; }
   #rail { position: absolute; left: 0; right: 0; top: 7px; height: 4px; background: #ffffff38; border-radius: 2px; transition: top .1s, height .1s; }
   #track:hover #rail, #track.drag #rail { top: 5px; height: 8px; }
@@ -57,15 +77,28 @@
   #keys { font-size: 12px; opacity: .55; }
   @media (max-width: 640px) { #keys, #vol { display: none; } }
 
-  #debug { position: absolute; left: 8px; top: 56px; font: 12px monospace; background: #000a; padding: 6px 8px; display: none; white-space: pre; }
+  #debug { position: absolute; left: 8px; top: 8px; font: 12px monospace; background: #000a; padding: 6px 8px; display: none; white-space: pre; }
   #loading { position: absolute; right: 14px; top: 16px; font-size: 12px; opacity: .7; }
 </style>
 </head>
 <body>
 <div id="wrap">
+  <div id="top">
+    <a href="./">← The Crab</a><span class="t">the video</span><span class="grow"></span>
+    <div id="modes" role="group" aria-label="How to watch">
+      <button id="mode-live" aria-pressed="true" title="Drawn live in your browser">Live</button>
+      <button id="mode-youtube" aria-pressed="false" title="The rendered video, on YouTube">YouTube</button>
+    </div>
+  </div>
+  <div id="stagebox">
   <div id="player">
     <canvas id="stage"></canvas>
-    <div id="top"><a href="./">← The Crab</a><span class="t">the video</span></div>
+    <div id="nudge" hidden>
+      <p>Your browser is struggling to draw this live, so frames are being skipped. The YouTube version plays smoothly anywhere.</p>
+      <button id="nudge-yt" class="primary">Watch on YouTube</button>
+      <button id="nudge-stay">Keep live</button>
+    </div>
+    <div id="yt" hidden></div>
     <button id="big">▶ Play</button>
     <div id="loading">Loading…</div>
     <div id="controls">
@@ -82,6 +115,7 @@
       </div>
     </div>
     <div id="debug"></div>
+  </div>
   </div>
 </div>
 <script type="module" src="/src/main.ts"></script>
