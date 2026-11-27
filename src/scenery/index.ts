@@ -228,10 +228,13 @@ export function drawForeground(ctx: Ctx, w: number, h: number, p: SceneParams) {
   blit(ctx, s.surf, w, h, 'source-over', !!p.view);
 }
 
-/** Show lights over the crowd: stage wash, spot cones, lasers, the disco ball and its reflections. */
-export function drawLightsOverlay(ctx: Ctx, w: number, h: number, p: SceneParams) {
-  const f = flagsOf(p);
-  if (!f.lights) return;
+/**
+ * The disco ball itself, a solid paper object hanging in front of the canopy. drawLightsOverlay draws
+ * it too unless told not to; call this directly (and pass { ball: false } to the overlay) to put
+ * things such as the giant crab in front of the ball.
+ */
+export function drawDiscoBallLayer(ctx: Ctx, w: number, h: number, p: SceneParams) {
+  if (!flagsOf(p).lights) return;
   const rc = makeRC(ctx, w, h, p);
   const g = geom(ctx, w, h, p);
   if (stale(solidSlot, g, p, rc)) {
@@ -240,13 +243,22 @@ export function drawLightsOverlay(ctx: Ctx, w: number, h: number, p: SceneParams
     rc.ctx = b.x;
     drawDiscoBall(rc);
   }
+  blit(ctx, solidSlot.surf, w, h, 'source-over', !!p.view);
+}
+
+/** Show lights over the crowd: stage wash, spot cones, lasers, the disco ball and its reflections. */
+export function drawLightsOverlay(ctx: Ctx, w: number, h: number, p: SceneParams, opts: { ball?: boolean } = {}) {
+  const f = flagsOf(p);
+  if (!f.lights) return;
+  if (opts.ball !== false) drawDiscoBallLayer(ctx, w, h, p);
+  const rc = makeRC(ctx, w, h, p);
+  const g = geom(ctx, w, h, p);
   if (stale(addSlot, g, p, rc)) {
     const b = addSlot.surf;
     begin(b, b.c.width, b.c.height, g);
     rc.ctx = b.x;
     drawLightsAdd(rc);
   }
-  blit(ctx, solidSlot.surf, w, h, 'source-over', !!p.view);
   blit(ctx, addSlot.surf, w, h, 'lighter', !!p.view, p.lightsAlpha ?? 1);
 }
 
