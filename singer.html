@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Singer puppet</title>
+<style>
+  :root { --paper: #efe4cc; --ink: #3b2a20; --panel: #fbf6ea; --line: #d9ccb0; --accent: #e85d2a; }
+  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); font: 13px/1.35 system-ui, sans-serif; }
+  body { display: flex; overflow: hidden; }
+  #stageWrap { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #stage { flex: 1; width: 100%; min-height: 0; display: block; }
+  #crowd { height: 150px; width: 100%; display: block; border-top: 1px dashed var(--line); }
+  #panel { width: 330px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 10px 14px 30px; box-sizing: border-box; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin: 14px 0 6px; color: #8a6d55; }
+  .btns { display: flex; flex-wrap: wrap; gap: 4px; }
+  button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; color: var(--ink); }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  label.row { display: grid; grid-template-columns: 82px 1fr 40px; align-items: center; gap: 6px; margin: 2px 0; }
+  label.row input[type=range] { width: 100%; }
+  label.row span.v { text-align: right; font-variant-numeric: tabular-nums; color: #8a6d55; }
+  label.chk { display: inline-flex; gap: 4px; align-items: center; margin: 2px 10px 2px 0; }
+  select, input[type=number] { font: inherit; }
+  #beats { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: middle; }
+  #beats i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: inline-block; }
+  #beats i.on { background: var(--accent); }
+  @media (max-width: 700px) { body { flex-direction: column; overflow: auto; } #stageWrap { height: 70vh; flex: none; } #panel { width: 100%; } }
+</style>
+</head>
+<body>
+<div id="stageWrap">
+  <canvas id="stage"></canvas>
+  <canvas id="crowd"></canvas>
+</div>
+<div id="panel"></div>
+<script type="module" src="/src/singer/demo.ts"></script>
+</body>
+</html>
