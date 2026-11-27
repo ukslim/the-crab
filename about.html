@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The Crab: about</title>
+<meta name="description" content="About The Crab: the song and its paper-puppet music video." />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
+<style>
+  :root { --paper: #efe4cc; --card: #fbf6ea; --ink: #2a1a14; --muted: #7a5f48; --crab: #e8452a; --line: #d9ccb0; }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body { margin: 0; color: var(--ink); font: 17px/1.6 "Avenir Next", "Trebuchet MS", system-ui, sans-serif;
+         background:
+           radial-gradient(circle at 20% 10%, #fff6 0, #fff0 40%),
+           radial-gradient(circle at 85% 70%, #d9c79f55 0, #fff0 45%),
+           var(--paper); min-height: 100vh; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 24px 48px; }
+
+  nav a { display: inline-block; color: var(--ink); background: var(--card); text-decoration: none; font-weight: 600; font-size: 14px;
+          padding: 5px 12px; border-radius: 999px; box-shadow: 2px 3px 0 #2a1a1430; }
+  nav a:hover { background: var(--crab); color: #fff; }
+
+  header { text-align: center; margin: 28px 0 30px; }
+  h1 { margin: 0; font-size: clamp(44px, 8vw, 76px); line-height: 1; letter-spacing: -.02em; font-weight: 800; color: var(--crab);
+       text-shadow: 3px 4px 0 #2a1a1430; transform: rotate(-1.5deg); }
+  .tag { margin: 10px 0 0; color: var(--muted); font-size: 18px; }
+
+  /* The page itself: one paper sheet. */
+  article { background: var(--card); border-radius: 4px; padding: 8px 36px 30px; transform: rotate(.3deg);
+            box-shadow: 5px 7px 0 #2a1a1426, 0 1px 2px #2a1a1426; }
+  article > * { transform: rotate(-.3deg); }
+  section + section { border-top: 1px dashed var(--line); }
+  h2 { font-size: 22px; margin: 26px 0 8px; }
+  p, ul, dl { margin: 0 0 14px; }
+  a { color: var(--ink); }
+  figure { margin: 18px 0; }
+  figure img { display: block; width: 100%; border-radius: 3px; box-shadow: 3px 4px 0 #2a1a1426; }
+  figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+  dl.credits { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; }
+  dl.credits dt { color: var(--muted); }
+  dl.credits dd { margin: 0; }
+  article { padding-top: 26px; }
+  .lead { font-size: 21px; font-weight: 600; }
+  .last { font-style: italic; margin-bottom: 0; }
+  @media (max-width: 560px) { article { padding: 4px 20px 22px; } dl.credits { grid-template-columns: 1fr; } dl.credits dd { margin-bottom: 8px; } }
+
+  footer { margin: 40px auto 0; text-align: center; color: var(--muted); font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="./">← The Crab</a></nav>
+
+  <header>
+    <h1>About</h1>
+  </header>
+
+  <article>
+    <p class="lead">The Crab is an experiment in Slopcore.</p>
+
+    <p>I've been exposed to Slopcore this week: surprisingly good AI-generated music with AI-generated videos. I'm not sure
+    whether Slopcore has to have satirically meta AI themes; if so, The Crab fails on that.</p>
+
+    <p>But I thought I'd see what I could do. I chose not to use an AI video model because I didn't want to pay for it.</p>
+
+    <p>I started by asking Claude to write lyrics and structure for a song based on a
+    <a href="https://john.hartnup.uk/fiction/crab/">short story I'd previously made with AI</a>.</p>
+
+    <p>This took a bit of back-and-forth, because I wanted it to be "inspired by" the story, not a retelling of it, and
+    Claude needed a bit of convincing about that.</p>
+
+    <p>I gave Suno (free tier) those lyrics and asked it for an upbeat Eurovision euro-pop song. Suno gave me two candidates
+    from its basic models, and extracts using its premium models. I picked my favourite of the free ones.</p>
+
+    <figure>
+      <img src="thumbs/night.jpg" alt="The giant crab's googly eyes over the night-time stage." loading="lazy" />
+    </figure>
+
+    <p>Then I gave Claude Code the audio and lyrics, and asked what it would need in terms of skills or tools, to create me a
+    video in browser JavaScript. It said, nothing, it had all it needed.</p>
+
+    <p>Claude started by building a web page in which I could play back the song and manually mark the start of phrases. I
+    did a fairly poor job of marking the phrases, so I asked Claude whether it could grab some tools and analyse the audio
+    itself. It could, with some Python libraries.</p>
+
+    <p>While it was doing that, which took about 20 minutes...</p>
+
+    <p>First I rambled at Claude in voice mode about what ought to happen in the video. The outcome of this is
+    <a href="https://github.com/ukslim/the-crab/blob/main/Video%20Concept%20Notes.md">in the git repo</a>. I gave it some guidance about the paper puppet aesthetic, and asked it to, in
+    separate agents, create a singer character with a demo page, and scenery with a demo page.</p>
+
+    <p>Claude Opus massively overdelivered here. In one shot it made <a href="singer.html">the singer you now see</a>,
+    complete with all the pose controls and animations. And the other agent did the same with
+    <a href="scenery.html">the scenery</a>, including the day to night feature, the setting sun and rising moon,
+    everything.</p>
+
+    <p>Worrying about token usage, I asked for five crowd members, to be reused many times. And then I had somewhere to be,
+    so I gave Claude Opus the goal of completing the video. Then I went to a school Christmas fair for two hours.</p>
+
+    <p>When I came back, it was still working on it. I saw in the log that it was worried about drop-shadow effects causing
+    slow rendering. So I typed in that it was OK to perform slowly if it could have a render-to-video mode where it goes
+    frame-by-frame and writes an MP4. It adopted this very quickly and built itself a record-to-video mode which it could
+    consume from Node.js.</p>
+
+    <p>That gave me good-enough video. The only real fault was those identical crowd members. And I had tons of tokens
+    left.</p>
+
+    <p>So I asked it to build a mix-n-match crowd member builder, <a href="crowd.html">a demo page for that</a>, then to
+    populate the crowd with randomised members. It didn't take long.</p>
+
+    <p>Turning it into <a href="./">this site</a> took a few minutes.</p>
+
+    <p class="last">Thrilling, or terrifying...</p>
+  </article>
+
+  <footer><a href="./">Back to The Crab</a></footer>
+</main>
+</body>
+</html>

@@ -96,6 +96,7 @@ export default defineConfig({
         singer: here('singer.html'),
         scenery: here('scenery.html'),
         crowd: here('crowd.html'),
+        about: here('about.html'),
       },
     },
   },
