@@ -7,7 +7,7 @@
 // World units are a fixed 1920 x 1080 frame; the camera zooms into it.
 // Everything is a pure function of the stepped beat `gb` and time `ts`.
 
-import { drawBackdrop, drawForeground, drawLightsOverlay, stageSpot, crowdArea, layout, type SceneView } from '../scenery';
+import { drawBackdrop, drawDiscoBallLayer, drawForeground, drawLightsOverlay, stageSpot, crowdArea, layout, type SceneView } from '../scenery';
 import {
   drawSinger, danceMove, paperPose, eyesWithBlink, offsetPose, lerpPose, POSES,
   type SingerPose, type Lighting, hash01,
@@ -486,6 +486,11 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
   const ds = drones(scene, st);
 
   if (scene === 'stage') {
+    // The disco ball hangs in front of the canopy but behind the giant crab.
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawDiscoBallLayer(ctx, WORLD_W, WORLD_H, sp);
+    ctx.restore();
     const spot = singerSpot();
     const g = giantAt(st);
     if (g.g > 0) {
@@ -543,7 +548,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
   }
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (scene === 'stage') drawLightsOverlay(ctx, WORLD_W, WORLD_H, sp);
+  if (scene === 'stage') drawLightsOverlay(ctx, WORLD_W, WORLD_H, sp, { ball: false });
   else drawCrowdLights(ctx, vp, st);
   drawForeground(ctx, WORLD_W, WORLD_H, sp);
   if (st.red > 0) {
