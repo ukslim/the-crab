@@ -3,8 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Singer puppet</title>
+<title>The Crab: the singer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
 <style>
+  a.home{position:fixed;left:12px;top:12px;z-index:10;color:#2a1a14;background:#fbf6ea;text-decoration:none;font:600 13px system-ui,sans-serif;padding:5px 11px;border-radius:999px;box-shadow:2px 3px 0 #2a1a1430}
+  a.home:hover{background:#e8452a;color:#fff}
   :root { --paper: #efe4cc; --ink: #3b2a20; --panel: #fbf6ea; --line: #d9ccb0; --accent: #e85d2a; }
   html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); font: 13px/1.35 system-ui, sans-serif; }
   body { display: flex; overflow: hidden; }
@@ -29,6 +32,7 @@
 </style>
 </head>
 <body>
+<a class="home" href="./">← The Crab</a>
 <div id="stageWrap">
   <canvas id="stage"></canvas>
   <canvas id="crowd"></canvas>
