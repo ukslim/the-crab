@@ -3,8 +3,16 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>The Crab: crowd</title>
+<title>The Crab: the crowd</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
 <style>
+  a.home{position:fixed;left:12px;top:12px;z-index:10;color:#2a1a14;background:#fbf6ea;text-decoration:none;font:600 13px system-ui,sans-serif;padding:5px 11px;border-radius:999px;box-shadow:2px 3px 0 #2a1a1430}
+  a.home:hover{background:#e8452a;color:#fff}
+  #panel{padding-top:48px!important}
+  #panel .pick{display:flex;gap:4px}
+  #panel .pick select{width:112px}
+  #panel .pick button{margin:0;padding:0 4px}
+  #panel input[type=range]{width:140px}
   html,body{margin:0;background:#efe6d2;color:#2a1a14;font:13px system-ui,sans-serif}
   #wrap{display:grid;grid-template-columns:300px 1fr;height:100vh}
   #panel{overflow:auto;padding:12px 14px;background:#f8f1e0;border-right:1px solid #d8cbb0}
@@ -19,6 +27,7 @@
 </style>
 </head>
 <body>
+<a class="home" href="./">← The Crab</a>
 <div id="wrap">
   <div id="panel"></div>
   <div id="stage">

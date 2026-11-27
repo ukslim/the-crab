@@ -80,16 +80,19 @@ function renderPipe(): Plugin {
   };
 }
 
-// Multi-page build: the video plus standalone demo pages.
+// Multi-page site: the front page, the video player and the demo pages. export.html (the offline
+// render) only works with the dev server, so it is left out of the build. base './' keeps every URL
+// relative, so dist/ can be hosted from any folder.
 export default defineConfig({
+  base: './',
   plugins: [renderPipe()],
   build: {
     rollupOptions: {
       input: {
-        main: here('index.html'),
+        index: here('index.html'),
+        video: here('video.html'),
         singer: here('singer.html'),
         scenery: here('scenery.html'),
-        export: here('export.html'),
         crowd: here('crowd.html'),
       },
     },

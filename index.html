@@ -4,18 +4,95 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>The Crab</title>
+<meta name="description" content="The Crab: a paper-puppet music video, drawn live in your browser." />
+<meta property="og:title" content="The Crab" />
+<meta property="og:description" content="A paper-puppet music video, drawn live in your browser." />
+<meta property="og:image" content="thumbs/video.jpg" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
 <style>
-  html,body{margin:0;height:100%;background:#111;color:#eee;font-family:system-ui,sans-serif;overflow:hidden}
-  canvas{display:block;width:100vw;height:100vh}
-  #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#111}
-  #start button{font-size:2rem;padding:1rem 2.5rem;cursor:pointer}
-  #debug{position:fixed;left:8px;bottom:8px;font:12px monospace;background:#000a;padding:6px 8px;display:none;white-space:pre}
+  :root { --paper: #efe4cc; --card: #fbf6ea; --ink: #2a1a14; --muted: #7a5f48; --crab: #e8452a; --line: #d9ccb0; }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body { margin: 0; color: var(--ink); font: 17px/1.5 "Avenir Next", "Trebuchet MS", system-ui, sans-serif;
+         background:
+           radial-gradient(circle at 20% 10%, #fff6 0, #fff0 40%),
+           radial-gradient(circle at 85% 70%, #d9c79f55 0, #fff0 45%),
+           var(--paper); min-height: 100vh; }
+  main { max-width: 1080px; margin: 0 auto; padding: 48px 24px 32px; }
+
+  header { text-align: center; margin-bottom: 36px; }
+  h1 { margin: 0; font-size: clamp(56px, 11vw, 120px); line-height: .95; letter-spacing: -.02em; font-weight: 800; color: var(--crab);
+       text-shadow: 4px 5px 0 #2a1a1430; }
+  h1 span { display: inline-block; }
+  h1 span:nth-child(odd) { transform: rotate(-3deg); }
+  h1 span:nth-child(even) { transform: rotate(2deg) translateY(4px); }
+  .tag { margin: 12px 0 0; color: var(--muted); font-size: 19px; }
+
+  /* Paper cut-out cards. */
+  .cut { display: block; color: inherit; text-decoration: none; background: var(--card); border-radius: 4px; padding: 10px 10px 14px;
+         box-shadow: 5px 7px 0 #2a1a1426, 0 1px 2px #2a1a1426; transition: transform .18s ease, box-shadow .18s ease; }
+  .cut:hover, .cut:focus-visible { transform: translateY(-4px) rotate(0deg) !important; box-shadow: 8px 12px 0 #2a1a1430, 0 1px 2px #2a1a1426; outline: none; }
+  .cut img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2px; background: #ccc; }
+  .cut h2, .cut h3 { margin: 12px 4px 2px; }
+  .cut p { margin: 0 4px; color: var(--muted); }
+
+  .hero { transform: rotate(-.6deg); padding: 14px 14px 18px; }
+  .hero .pic { position: relative; }
+  .hero .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-3deg); background: var(--paper); color: var(--ink);
+                font-weight: 800; font-size: clamp(18px, 3vw, 28px); padding: .55em 1.2em; border-radius: 6px; box-shadow: 5px 7px 0 #0007; transition: transform .18s; }
+  .hero:hover .play { transform: translate(-50%, -50%) rotate(1deg) scale(1.06); }
+  .hero h2 { font-size: 26px; }
+
+  .section-title { margin: 56px 0 18px; font-size: 14px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-align: center; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+  .grid .cut:nth-child(1) { transform: rotate(-1.2deg); }
+  .grid .cut:nth-child(2) { transform: rotate(.8deg) translateY(6px); }
+  .grid .cut:nth-child(3) { transform: rotate(-.4deg); }
+  .grid h3 { font-size: 20px; }
+  .grid p { font-size: 15px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+
+  footer { margin: 64px auto 0; max-width: 560px; text-align: center; color: var(--muted); font-size: 15px; border-top: 1px dashed var(--line); padding-top: 20px; }
+  footer a { color: var(--ink); }
+  footer .small { font-size: 13px; margin-top: 8px; }
 </style>
 </head>
 <body>
-<canvas id="stage"></canvas>
-<div id="start"><button id="play">▶ The Crab</button></div>
-<div id="debug"></div>
-<script type="module" src="/src/main.ts"></script>
+<main>
+  <header>
+    <h1><span>The</span> <span>Crab</span></h1>
+    <p class="tag">A paper-puppet music video, drawn live in your browser.</p>
+  </header>
+
+  <a class="cut hero" href="video.html">
+    <div class="pic"><img src="thumbs/video.jpg" alt="A giant papier-mâché crab looms over the festival stage at night, lasers crossing the crowd." /><span class="play">▶ Watch the video</span></div>
+    <h2>The video</h2>
+    <p>Three minutes at a festival, from a sunny afternoon to a night full of crabs. Headphones on.</p>
+  </a>
+
+  <h2 class="section-title">Backstage</h2>
+  <div class="grid">
+    <a class="cut" href="singer.html">
+      <img src="thumbs/singer.jpg" alt="The singer in a yellow summer dress and wellies, on stage." loading="lazy" />
+      <h3>The singer</h3>
+      <p>Pose her joint by joint, try her dance moves, and watch her sing along to a beat.</p>
+    </a>
+    <a class="cut" href="scenery.html">
+      <img src="thumbs/scenery.jpg" alt="The festival field in daylight: stage, bunting, Ferris wheel and a big crowd." loading="lazy" />
+      <h3>The festival</h3>
+      <p>Turn day into night, bring up the lights and lasers, and take the scenery apart layer by layer.</p>
+    </a>
+    <a class="cut" href="crowd.html">
+      <img src="thumbs/crowd.jpg" alt="A close-up of the cheering crowd in hats, glasses and bright tops." loading="lazy" />
+      <h3>The crowd</h3>
+      <p>Build a festival-goer from parts, shuffle the whole look or one piece at a time, and make them dance.</p>
+    </a>
+  </div>
+
+  <footer>
+    <p>I wrote this after reading <a href="https://john.hartnup.uk/fiction/crab/">Crab</a>.</p>
+    <p class="small">Every frame is drawn as you watch, in paper-cut stop motion at twelve frames a second.</p>
+  </footer>
+</main>
 </body>
 </html>

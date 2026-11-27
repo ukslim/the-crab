@@ -3,8 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Scenery demo</title>
+<title>The Crab: the festival</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
 <style>
+  a.home{position:fixed;left:12px;top:12px;z-index:10;color:#2a1a14;background:#fbf6ea;text-decoration:none;font:600 13px system-ui,sans-serif;padding:5px 11px;border-radius:999px;box-shadow:2px 3px 0 #2a1a1430}
+  a.home:hover{background:#e8452a;color:#fff}
   html,body{margin:0;height:100%;background:#111;color:#eee;font:13px system-ui,sans-serif;overflow:hidden}
   canvas{display:block;width:100vw;height:100vh}
   #panel{position:fixed;top:10px;right:10px;width:250px;background:#0d0f1ccc;border-radius:8px;padding:10px 12px;backdrop-filter:blur(4px);box-shadow:0 4px 18px #0006}
@@ -21,6 +24,7 @@
 </style>
 </head>
 <body>
+<a class="home" href="./">← The Crab</a>
 <canvas id="c"></canvas>
 <div id="panel">
   <div class="head"><span>Scenery</span><button id="hide">hide</button></div>

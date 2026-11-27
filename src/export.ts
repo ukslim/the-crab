@@ -11,8 +11,8 @@ const ctx = canvas.getContext('2d')!;
 const status = document.getElementById('status')!;
 
 const [tl, sl]: [Timeline, ShotList] = await Promise.all([
-  fetch('/timeline.json').then(r => r.json()),
-  fetch('/shots.json').then(r => r.json()),
+  fetch('timeline.json').then(r => r.json()),
+  fetch('shots.json').then(r => r.json()),
 ]);
 const renderer = makeRenderer(tl, sl);
 const songEnd = tl.sections[tl.sections.length - 1].end;
