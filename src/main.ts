@@ -3,6 +3,7 @@
 
 import { beatAt, beatLength, type Timeline } from './timeline';
 import { makeRenderer } from './draw';
+import { trackProgress } from './analytics';
 import type { ShotList } from './video/shots';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -197,11 +198,16 @@ function setMode(m: Mode, opts: { autoplay?: boolean; remember?: boolean } = {})
     hideNudge();
     if (document.fullscreenElement) void document.exitFullscreen();
     // Privacy-enhanced embed; start where the live version had got to.
-    const q = new URLSearchParams({ rel: '0', playsinline: '1', autoplay: opts.autoplay ? '1' : '0' });
+    // enablejsapi lets us listen for the playhead (for the progress events).
+    const q = new URLSearchParams({ rel: '0', playsinline: '1', autoplay: opts.autoplay ? '1' : '0', enablejsapi: '1', origin: location.origin });
     if (at > 1 && at < total() - 1) q.set('start', String(at));
     ytBox.hidden = false;
     ytBox.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${YT_ID}?${q}" title="The Crab (YouTube)"
       allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`;
+    const iframe = ytBox.querySelector('iframe')!;
+    iframe.addEventListener('load', () => {
+      iframe.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+    });
   } else {
     ytBox.innerHTML = ''; // stops the YouTube player
     ytBox.hidden = true;
@@ -209,6 +215,16 @@ function setMode(m: Mode, opts: { autoplay?: boolean; remember?: boolean } = {})
     showControls();
   }
 }
+// The embed reports its state (once we've said we're listening); use its playhead for progress events.
+let ytDuration = 0;
+addEventListener('message', e => {
+  if (!/^https:\/\/www\.youtube(-nocookie)?\.com$/.test(e.origin) || typeof e.data !== 'string') return;
+  let msg: { event?: string; info?: { currentTime?: number; duration?: number } };
+  try { msg = JSON.parse(e.data); } catch { return; }
+  if (msg.event !== 'infoDelivery' || !msg.info) return;
+  if (msg.info.duration) ytDuration = msg.info.duration;
+  if (mode === 'youtube' && typeof msg.info.currentTime === 'number') trackProgress('youtube', msg.info.currentTime, ytDuration);
+});
 modeBtns.live.onclick = () => setMode('live');
 modeBtns.youtube.onclick = () => setMode('youtube', { autoplay: started });
 
@@ -263,6 +279,7 @@ function frame() {
   }
   watchPerf(drew, t);
   const d = duration();
+  trackProgress('live', t, d);
   const f = Math.min(1, t / d);
   const bufEnd = audio.buffered.length ? audio.buffered.end(audio.buffered.length - 1) : 0;
   const ui = `${f.toFixed(4)}|${bufEnd.toFixed(1)}|${d}`;
