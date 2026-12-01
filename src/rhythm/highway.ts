@@ -249,10 +249,11 @@ export function drawHighway(ctx: CanvasRenderingContext2D, V: View, sp: Sprites,
     const rx = V.laneW * 0.42, ry = V.laneW * 0.17;
     const pr = h.pressed[i];
     ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowOffsetY = 3; ctx.shadowBlur = 4;
+    // A flat offset shadow (no blur: this is drawn every frame).
+    ctx.fillStyle = 'rgba(20,10,10,0.3)';
+    ctx.beginPath(); ctx.ellipse(p.x + 2, p.y + 4, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = pr ? hexA(LANE_COLOURS[i], 0.55) : 'rgba(255,250,235,0.16)';
     ctx.beginPath(); ctx.ellipse(p.x, p.y, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowColor = 'transparent';
     ctx.lineWidth = Math.max(3, V.laneW * 0.05) * (1 + 0.15 * h.pulse);
     ctx.strokeStyle = LANE_COLOURS[i];
     ctx.stroke();
@@ -268,7 +269,7 @@ export function drawHighway(ctx: CanvasRenderingContext2D, V: View, sp: Sprites,
     const n = nv.note;
     const z = zOf(n.t);
     const fadeIn = clamp01((1 - z) / 0.12);
-    if (n.kind === 'shout') { drawCard(ctx, V, n, z, fadeIn, h.frame); continue; }
+    if (n.kind === 'shout') { drawCard(ctx, V, n, z, fadeIn); continue; }
     if (n.kind === 'hold') {
       const z0 = nv.state === 'holding' ? 0 : z;
       const z1 = Math.min(1, zOf(n.te));
@@ -279,30 +280,30 @@ export function drawHighway(ctx: CanvasRenderingContext2D, V: View, sp: Sprites,
     if (zc > 1 || zc < -0.3) continue;
     const p = project(V, n.lane - 1, zc);
     const w = sp.base * p.s * nv.size;
-    const wob = (hash01(h.frame, n.id, 3) - 0.5) * 0.1;
+    // Moving crabs keep still on the page (no stepped wobble); only their legs and claws go at 12 fps.
     const open = Math.floor(h.frame / 3 + n.id) % 2 === 0;
     const lift = nv.state === 'holding' ? Math.sin(h.now * 30) * 3 : 0;
-    drawCrab(ctx, sp, p.x, p.y - w * 0.12 + lift, w, nv.paint, h.frame + n.id, open, wob, fadeIn);
+    drawCrab(ctx, sp, p.x, p.y - w * 0.12 + lift, w, nv.paint, h.frame + n.id, open, 0, fadeIn);
   }
   drawFx(ctx, V, sp, h.now, h.frame, 'over');
   ctx.globalAlpha = 1;
 }
 
 /** A CRAB! / TEAM! card across all three lanes. */
-function drawCard(ctx: CanvasRenderingContext2D, V: View, n: Note, z: number, alpha: number, frame: number) {
+function drawCard(ctx: CanvasRenderingContext2D, V: View, n: Note, z: number, alpha: number) {
   if (z > 1 || z < -0.3) return;
   const p = project(V, 0, z);
   const big = n.big ? 1.35 : 1;
   const w = V.laneW * 3 * 0.94 * p.s * (n.big ? 1.05 : 1), hgt = V.laneW * 0.42 * p.s * big;
-  const rot = ((n.id % 2 ? 1 : -1) * 2.5 + (hash01(frame, n.id, 7) - 0.5) * 1.2) * Math.PI / 180;
+  const rot = (n.id % 2 ? 1 : -1) * 2.5 * Math.PI / 180;
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.translate(p.x, p.y - hgt * 0.35);
   ctx.rotate(rot);
-  ctx.shadowColor = 'rgba(30,15,10,0.45)'; ctx.shadowOffsetX = 3 * p.s; ctx.shadowOffsetY = 5 * p.s; ctx.shadowBlur = 3 * p.s;
+  ctx.fillStyle = 'rgba(30,15,10,0.4)';
+  ctx.beginPath(); ctx.roundRect(-w / 2 + 3 * p.s, -hgt / 2 + 5 * p.s, w, hgt, 4 * p.s); ctx.fill();
   ctx.fillStyle = n.big ? '#ffe066' : PAPER;
   ctx.beginPath(); ctx.roundRect(-w / 2, -hgt / 2, w, hgt, 4 * p.s); ctx.fill();
-  ctx.shadowColor = 'transparent';
   ctx.lineWidth = Math.max(2, 4 * p.s);
   ctx.strokeStyle = CRAB_RED;
   ctx.beginPath(); ctx.roundRect(-w / 2 + 5 * p.s, -hgt / 2 + 5 * p.s, w - 10 * p.s, hgt - 10 * p.s, 3 * p.s); ctx.stroke();
