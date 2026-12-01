@@ -97,6 +97,7 @@ export default defineConfig({
         scenery: here('scenery.html'),
         crowd: here('crowd.html'),
         about: here('about.html'),
+        'find-your-mate': here('find-your-mate.html'),
       },
     },
   },
