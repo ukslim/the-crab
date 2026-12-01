@@ -5,17 +5,22 @@
 // TEAM! cards (any lane, or anywhere on a touch screen). Hits keep the crowd going and grow the Crab
 // Team; misses drain the crowd, and if it empties they wander off and the run ends early.
 //
-// The chart comes from the song (chart.ts). Time comes from the audio element, smoothed against
-// performance.now() so notes move evenly, minus the player's timing offset. Three canvases: the
-// paper world (12 fps steps), the highway (every frame), and the catchers (12 fps steps).
+// The chart comes from the song (chart.ts). Time comes from the audio clock (audio.ts: Web Audio,
+// mapped to the moment the sound leaves the device), smoothed so notes move evenly, minus the
+// player's timing offset (which the tap-to-the-beat test measures).
+//
+// Canvases: the paper world steps at 12 fps but is drawn ahead, a slice per display frame, into
+// whichever of two background canvases is hidden, then swapped in when its moment comes, so it never
+// holds up a frame. The highway is drawn every frame, the catchers on each paper step and each tap.
 
 import { beatAt, timeOfBeat, type Timeline } from '../timeline';
 import { buildSong, keyAt, type KeyName } from '../video/song';
 import { buildVocals, type Phrase } from '../video/vocals';
 import { buildChart, type Chart, type Difficulty, type Lane, type Note } from './chart';
-import { makeView, drawScene, drawCatchers, CROWD_JOINERS, type View, type SceneState, type CatcherState } from './scene';
+import { makeView, drawScene, drawSceneSteps, drawCatchers, CROWD_JOINERS, type View, type SceneState, type CatcherState } from './scene';
 import { drawHighway, project, effects, Sprites, LANE_COLOURS, type NoteView } from './highway';
 import { sfx, initSfx, sfxState } from '../game/sfx';
+import { makeSongPlayer } from './audio';
 import { countEvent } from '../analytics';
 
 /** GoatCounter events, except from the test bot (?auto). */
@@ -39,6 +44,11 @@ const TUNE = {
   hype: { start: 0.55, perfect: 0.024, good: 0.018, ok: 0.008, miss: -0.075, missHard: -0.085, drop: -0.04, holdDone: 0.012 },
   /** A held note counts as complete if let go this close to the end. */
   holdSlack: 0.12,
+  /**
+   * Timing offset (ms) for players who haven't taken the tap test or set their own: what the tap
+   * test finds on typical phones and computers. Positive means the sound arrives later than the clock.
+   */
+  defaultTimingMs: { touch: 0, desktop: 0 },
 };
 
 const FPS = 12;
@@ -56,60 +66,52 @@ const vocals = buildVocals(tl);
 const charts: Record<Difficulty, Chart> = { normal: buildChart(tl, 'normal'), hard: buildChart(tl, 'hard') };
 const SONG_END = tl.grid.beats.length ? timeOfBeat(tl.grid, beatAt(tl.grid, tl.stab) + 4) : 181;
 
-const audio = new Audio(tl.audio);
-audio.preload = 'auto';
-audio.volume = 0.9;
-
 const params = new URLSearchParams(location.search);
+const player = makeSongPlayer(tl.audio, params.get('audio') === 'element');
+let muted = false;
 const store = {
   get(k: string) { try { return localStorage.getItem(`crab-team-${k}`); } catch { return null; } },
   set(k: string, v: string) { try { localStorage.setItem(`crab-team-${k}`, v); } catch { /* private mode */ } },
 };
 const best = (d: Difficulty) => +(store.get(`best-${d}`) ?? 0) || 0;
 
-// ---------------------------------------------------------------- the song clock
-
 /**
- * audio.currentTime moves in coarse steps on some browsers, so the clock runs on performance.now()
- * from an anchor that is nudged towards currentTime whenever it changes (and reset on a jump).
+ * Player's timing offset, seconds (positive: they hear the song later than the clock says, so
+ * judge later). Stored under a new key: offsets set against the old <audio> clock don't carry over.
  */
-const clock = {
-  a0: 0, p0: 0, lastA: -1, live: false,
-  sync(p: number) {
-    const a = audio.currentTime;
-    if (audio.paused || audio.ended || a <= 0) { this.live = false; this.a0 = a; this.p0 = p; this.lastA = a; return; }
-    if (!this.live) { this.live = true; this.a0 = a; this.p0 = p; this.lastA = a; return; }
-    if (a !== this.lastA) {
-      this.lastA = a;
-      const err = a - this.at(p);
-      if (Math.abs(err) > 0.2) { this.a0 = a; this.p0 = p; } else this.a0 += err * 0.08;
-    }
-  },
-  /** Song time at performance time p (seconds). */
-  at(p: number) { return this.live ? this.a0 + (p - this.p0) * audio.playbackRate : this.a0; },
-};
-
-/** Player's timing offset, seconds (positive: the sound reaches them late, so judge later). */
-let offset = (+(store.get('offset-ms') ?? 0) || 0) / 1000;
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const DEFAULT_TIMING = TOUCH ? TUNE.defaultTimingMs.touch : TUNE.defaultTimingMs.desktop;
+let offset = (store.get('timing-ms') !== null ? +(store.get('timing-ms') ?? 0) || 0 : DEFAULT_TIMING) / 1000;
 
 // ---------------------------------------------------------------- elements and layout
 
-const bgC = $<HTMLCanvasElement>('bg'), playC = $<HTMLCanvasElement>('highway'), frontC = $<HTMLCanvasElement>('front');
-const bgX = bgC.getContext('2d')!, playX = playC.getContext('2d')!, frontX = frontC.getContext('2d')!;
+/** The visible background, and the off-page canvas the next paper frame is drawn into. */
+const bgC = $<HTMLCanvasElement>('bg');
+const bgX = bgC.getContext('2d')!;
+const backC = document.createElement('canvas');
+const backX = backC.getContext('2d')!;
+const playC = $<HTMLCanvasElement>('highway'), frontC = $<HTMLCanvasElement>('front');
+const playX = playC.getContext('2d')!, frontX = frontC.getContext('2d')!;
 const sprites = new Sprites();
-let V: View;
+/** The view for the highway and catchers, and for the background (which may be drawn at a lower resolution). */
+let V: View, VB: View;
+/** Background resolution cap: lower on touch devices, and lowered further if slices run slow. */
+let bgDprCap = TOUCH ? 1.5 : 2;
 
 function relayout() {
   const cw = window.innerWidth, ch = window.innerHeight;
   const dpr = Math.min(window.devicePixelRatio || 1, cw * ch > 1.4e6 ? 1.5 : 2);
   V = makeView(cw, ch, dpr);
-  for (const c of [bgC, playC, frontC]) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
+  VB = makeView(cw, ch, Math.min(dpr, bgDprCap));
+  for (const c of [playC, frontC]) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
+  for (const c of [bgC, backC]) { c.width = Math.round(cw * VB.dpr); c.height = Math.round(ch * VB.dpr); }
   sprites.resize(V);
   // The combo counter sits beside the highway (never over the notes).
   const at = project(V, -1.5, ch < 480 ? 0.2 : 0.5);
   ui.combo.style.top = `${at.y}px`;
   ui.combo.style.left = `${Math.max(46, at.x - Math.min(70, V.laneW * 0.6))}px`;
-  lastStep = '';
+  bg.sync = true;
+  frontDirty = true;
 }
 
 // ---------------------------------------------------------------- game state
@@ -164,7 +166,7 @@ function gameTime(p: number): number {
     return G.demoT0 + (p % len);
   }
   if (G.mode === 'failed' || G.mode === 'done') return G.endT + (G.clock - G.endClock) * (G.mode === 'failed' ? 0.2 : 1);
-  return clock.at(p) - offset;
+  return player.timeAt(p) - offset;
 }
 
 const mult = () => 1 + Math.min(3, Math.floor(G.combo / TUNE.multStep));
@@ -317,13 +319,15 @@ function startRun() {
   G.paused = false;
   const t0 = +(params.get('t') ?? 0) || 0;
   if (t0 > 0) for (let i = 0; i < G.chart.notes.length && G.chart.notes[i].t < t0 + 0.5; i++) G.ns[i].res = 'perfect';
-  audio.pause();
-  audio.playbackRate = 1;
-  audio.preservesPitch = true;
-  audio.volume = 0.9;
-  audio.currentTime = t0;
-  clock.live = false; clock.a0 = t0;
-  void audio.play().catch(() => { /* blocked: the first tap will try again */ });
+  player.unlock();
+  // Half a second of lead-in, so the first beat isn't right on top of the tap.
+  const from = t0 > 0 ? t0 : -0.5;
+  player.cue(from);
+  runId++;
+  const id = runId;
+  const go = () => { if (id === runId && G.mode === 'play' && !G.paused) { ui.count.textContent = ''; player.play(from); } };
+  if (player.isReady()) go();
+  else { ui.count.textContent = 'Loading…'; void player.ready.then(go); }
   lyricKey = '';
   track(`${base}/start-${G.difficulty}`, `Crab Team!: start (${G.difficulty})`);
 }
@@ -334,16 +338,7 @@ function fail(T: number) {
   for (const l of lanes) l.holding = -1;
   sfx.over();
   // The tape slows to a stop.
-  audio.preservesPitch = false;
-  const t0 = performance.now();
-  const slow = () => {
-    const k = (performance.now() - t0) / 1400;
-    if (k >= 1 || G.mode !== 'failed') { audio.pause(); audio.playbackRate = 1; return; }
-    audio.playbackRate = Math.max(0.25, 1 - 0.75 * k);
-    audio.volume = 0.9 * (1 - k);
-    requestAnimationFrame(slow);
-  };
-  requestAnimationFrame(slow);
+  player.tapeStop(1.4);
   const sec = tl.sections.find(s => T >= s.start && T < s.end)?.id ?? 'end';
   track(`${base}/failed-${G.difficulty}-${sec}`, `Crab Team!: crowd left in ${sec} (${G.difficulty})`);
 }
@@ -397,15 +392,16 @@ function showResults() {
 }
 let pendingShift = 0;
 
-function setOffset(ms: number) {
+function setOffset(ms: number, save = true) {
   ms = clamp(Math.round(ms), -300, 400);
   offset = ms / 1000;
-  store.set('offset-ms', String(ms));
+  if (save) store.set('timing-ms', String(ms));
   $('tVal').textContent = `${ms > 0 ? '+' : ''}${ms} ms`;
 }
 
 function toTitle() {
-  audio.pause();
+  player.pause();
+  runId++;
   G.mode = 'title';
   G.paused = false;
   G.auto = params.has('auto');
@@ -419,7 +415,7 @@ function setPaused(p: boolean) {
   if (G.mode !== 'play' || G.paused === p) return;
   G.paused = p;
   ui.pause.hidden = !p;
-  if (p) { audio.pause(); G.countdown = 0; ui.count.textContent = ''; }
+  if (p) { player.pause(); G.countdown = 0; ui.count.textContent = ''; }
   else {
     // Count back in (on the paused picture) before the music starts again.
     G.countdown = 3;
@@ -431,11 +427,84 @@ function setPaused(p: boolean) {
       } else {
         ui.count.textContent = '';
         G.countdown = 0;
-        if (!G.paused && G.mode === 'play') void audio.play().catch(() => {});
+        // Back in a beat early, so the music is going again before the next crab arrives.
+        if (!G.paused && G.mode === 'play' && player.isReady()) player.play(player.timeAt(performance.now() / 1000) - 0.4);
       }
     };
     tick();
   }
+}
+
+// ---------------------------------------------------------------- the tap test
+
+/**
+ * Measures the player's timing: the intro plays, they tap on every beat (listening, not watching),
+ * and the median of how far their taps land from the beat grid becomes the offset. The grid is
+ * tight to the music here (within a few ms), so it is a fair reference.
+ */
+const calib = { on: false, taps: [] as number[], endT: 0, result: 0 };
+const CAL_FROM = 2, CAL_TO = 30;
+
+function startCalibration() {
+  initSfx();
+  player.unlock();
+  player.cue(-0.6);
+  calib.on = true; calib.taps = [];
+  ui.title.hidden = true; ui.over.hidden = true; ui.calib.hidden = false;
+  $('calibResult').textContent = '';
+  $('calibUse').hidden = true;
+  $('calibTaps').textContent = player.isReady() ? 'Get ready…' : 'Loading the song…';
+  const id = ++runId;
+  const go = () => {
+    if (id !== runId || !calib.on) return;
+    player.play(-0.6);
+    calib.endT = timeOfBeat(tl.grid, CAL_TO);
+    $('calibTaps').textContent = 'Tap on every beat';
+  };
+  if (player.isReady()) go(); else void player.ready.then(go);
+}
+
+function calibTap(p: number) {
+  if (!calib.on || !player.playing()) return;
+  const t = player.timeAt(p);
+  if (t < timeOfBeat(tl.grid, CAL_FROM - 0.5)) return;
+  const b = Math.round(beatAt(tl.grid, t));
+  const err = t - timeOfBeat(tl.grid, b);
+  const sheet = ui.calib.firstElementChild as HTMLElement;
+  sheet.classList.remove('tap'); void sheet.offsetWidth; sheet.classList.add('tap');
+  // Taps nowhere near a beat (off-beats, double taps) don't count.
+  if (Math.abs(err) > 0.36 * (timeOfBeat(tl.grid, b + 1) - timeOfBeat(tl.grid, b))) return;
+  calib.taps.push(err);
+  $('calibTaps').textContent = `${calib.taps.length} beat${calib.taps.length === 1 ? '' : 's'}`;
+}
+
+function finishCalibration() {
+  player.pause();
+  calib.on = false;
+  // The first few taps are finding the beat.
+  const e = calib.taps.slice(3).sort((a, b) => a - b);
+  const r = $('calibResult');
+  if (e.length < 8) {
+    $('calibTaps').textContent = 'Not enough taps on the beat to tell.';
+    r.textContent = 'Try again, tapping along with the drums from the start.';
+    return;
+  }
+  const med = e[e.length >> 1];
+  const spread = e[Math.floor(e.length * 0.75)] - e[Math.floor(e.length * 0.25)];
+  calib.result = clamp(Math.round(med * 1000 / 5) * 5, -300, 400);
+  $('calibTaps').textContent = `${calib.result > 0 ? '+' : ''}${calib.result} ms`;
+  r.textContent = (spread > 0.08 ? 'Your taps were a little scattered, so this is a rough guess. ' : '')
+    + (Math.abs(calib.result) < 15 ? 'Right on the beat: no adjustment needed.' : `You hear the beat about ${Math.abs(calib.result)} ms ${calib.result > 0 ? 'later' : 'earlier'} than the game expects.`);
+  $('calibUse').hidden = false;
+}
+
+function closeCalibration(use: boolean) {
+  if (use) setOffset(calib.result);
+  calib.on = false;
+  runId++;
+  player.pause();
+  ui.calib.hidden = true;
+  ui.title.hidden = false;
 }
 
 // ---------------------------------------------------------------- HUD
@@ -443,13 +512,13 @@ function setPaused(p: boolean) {
 const ui = {
   pts: $('pts'), mult: $('mult'), fill: $('fill'), hype: $('hype'), progress: $('progress'), mute: $('mute'),
   lyric: $('lyric'), combo: $('combo'), comboN: $('comboN'), fx: $('fx'), count: $('count'),
-  title: $('titlePanel'), over: $('overPanel'), pause: $('pausePanel'),
+  title: $('titlePanel'), over: $('overPanel'), pause: $('pausePanel'), calib: $('calibPanel'),
 };
 const ICON_ON = '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
 const ICON_OFF = '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>';
 
 function setMuted(m: boolean) {
-  audio.muted = m; sfxState.muted = m; store.set('muted', m ? '1' : '0');
+  muted = m; player.setMuted(m); sfxState.muted = m; store.set('muted', m ? '1' : '0');
   ui.mute.innerHTML = m ? ICON_OFF : ICON_ON;
   ui.mute.setAttribute('aria-label', m ? 'Unmute' : 'Mute');
 }
@@ -528,8 +597,94 @@ function updateLyric(gb: number) {
 
 // ---------------------------------------------------------------- rendering
 
-let lastStep = '';
 let frontDirty = true;
+/** Bumped whenever a run starts or stops, so a song still loading doesn't start a stale run. */
+let runId = 0;
+
+/**
+ * The background double buffer: the next paper frame is drawn into an off-page canvas a slice at a
+ * time (a few ms per display frame) and copied onto the visible one in a single drawImage when its
+ * time comes. (Swapping two on-page canvases by visibility flickered: a hidden canvas's drawing
+ * isn't necessarily on screen yet in the first frame it is shown.)
+ */
+const bg = {
+  shownTs: -1e9,
+  shownMode: '' as Mode,
+  /** Draw the current frame right away (after a resize, or when the time jumps back). */
+  sync: true,
+  job: null as null | { gen: Generator<void>; ts: number; mode: Mode; done: boolean; worst: number },
+  /** Worst slice (ms) of recent frames, to notice a slow device. */
+  slow: [] as number[],
+  /** Counters for checking it from the console: window.crabTeam.bg.stats. */
+  stats: { swaps: 0, syncs: 0, back: 0, late: 0, dropped: 0, lastTs: 0, gaps: [] as number[] },
+};
+/** Milliseconds of background drawing allowed per display frame. */
+const BG_BUDGET = 4;
+
+function swapBg() {
+  bgX.setTransform(1, 0, 0, 1, 0, 0);
+  bgX.globalAlpha = 1;
+  bgX.globalCompositeOperation = 'copy';
+  bgX.drawImage(backC, 0, 0);
+  bgX.globalCompositeOperation = 'source-over';
+}
+
+function updateBackground(T: number) {
+  const cur = paperStep(T);
+  const hidden = backX;
+  // Time went backwards (the title demo loops), the mode changed, or a resize: draw now.
+  if (bg.sync || cur.ts < bg.shownTs - 1e-6 || (bg.shownMode !== G.mode && !bg.job)) {
+    bg.stats.syncs++;
+    if (!bg.sync && cur.ts < bg.shownTs - 1e-6) bg.stats.back++;
+    bg.job = null;
+    const st = sceneState(T);
+    drawScene(hidden, VB, st);
+    swapBg();
+    bg.shownTs = st.ts; bg.shownMode = G.mode; bg.sync = false;
+    frontDirty = true;
+    return;
+  }
+  const j = bg.job;
+  if (j && (j.mode !== G.mode || j.ts > cur.ts + 0.5)) { bg.job = null; bg.stats.dropped++; }
+  // A finished frame goes up when its moment arrives (late if the device couldn't keep up).
+  if (bg.job?.done && bg.job.ts <= cur.ts + 1e-6) {
+    swapBg();
+    bg.stats.swaps++;
+    if (bg.job.ts < cur.ts - 1e-6) bg.stats.late++;
+    bg.stats.gaps.push(Math.round((bg.job.ts - bg.shownTs) * 1000));
+    if (bg.stats.gaps.length > 200) bg.stats.gaps.shift();
+    bg.shownTs = bg.job.ts; bg.shownMode = bg.job.mode;
+    noteSlow(bg.job.worst);
+    bg.job = null;
+    frontDirty = true;
+  }
+  if (!bg.job) {
+    // Start on the next paper frame after the one now due.
+    const next = paperStep(Math.max(cur.ts, bg.shownTs) + 1 / FPS + 1e-4);
+    const st = sceneState(T, next.ts);
+    bg.job = { gen: drawSceneSteps(hidden, VB, st), ts: next.ts, mode: G.mode, done: false, worst: 0 };
+  }
+  const job = bg.job;
+  const t0 = performance.now();
+  while (!job.done) {
+    const s0 = performance.now();
+    if (job.gen.next().done) job.done = true;
+    job.worst = Math.max(job.worst, performance.now() - s0);
+    if (performance.now() - t0 > BG_BUDGET) break;
+  }
+}
+
+/** If single slices keep taking too long, draw the background at a lower resolution. */
+function noteSlow(worst: number) {
+  bg.slow.push(worst);
+  if (bg.slow.length < 24) return;
+  const slowOnes = bg.slow.filter(w => w > 14).length;
+  bg.slow = [];
+  if (slowOnes >= 8 && bgDprCap > 1) {
+    bgDprCap = Math.max(1, bgDprCap - 0.5);
+    relayout();
+  }
+}
 
 /** The stepped paper frame for game time T: 12 fps, with the step grid restarting on every beat. */
 function paperStep(T: number) {
@@ -539,8 +694,9 @@ function paperStep(T: number) {
   return { ts, gb: beatAt(tl.grid, ts), frame: Math.round(ts * FPS * 4) };
 }
 
-function sceneState(T: number): SceneState {
-  const { ts, gb, frame } = paperStep(T);
+/** Scene state at game time T, or for the paper frame at `at` (drawing ahead). */
+function sceneState(T: number, at?: number): SceneState {
+  const { ts, gb, frame } = paperStep(at ?? T);
   // Once the run is over the paper keeps wobbling on the real clock.
   const fr = G.mode === 'failed' || G.mode === 'done' ? frame + Math.floor((G.clock - G.endClock) * FPS) * 7 : frame;
   return {
@@ -554,13 +710,8 @@ const paintOf = (n: Note): 'red' | 'pink' => (song.ev.pink && n.b >= song.ev.pin
 const sizeOf = (n: Note) => (song.ev.tall && n.b >= song.ev.tall[0] - 0.6 && n.b < song.ev.tall[1] ? 1.55 : 1);
 
 function render(T: number) {
-  const st = sceneState(T);
-  const key = `${st.ts.toFixed(4)}|${st.frame}|${G.mode}`;
-  if (key !== lastStep) {
-    lastStep = key;
-    drawScene(bgX, V, st);
-    frontDirty = true;
-  }
+  updateBackground(T);
+  const st = sceneState(T, bg.shownTs);
   if (frontDirty) {
     // Also redrawn between paper frames when a lane is pressed, so the catchers react straight away.
     frontDirty = false;
@@ -605,7 +756,8 @@ function loop(ms: number) {
   const dt = Math.min(0.1, Math.max(0, p - lastP));
   lastP = p;
   if (!G.paused) G.clock += dt;
-  clock.sync(performance.now() / 1000);
+  player.tick(p);
+  if (calib.on && player.playing() && player.timeAt(p) > calib.endT) finishCalibration();
   update(p);
   const T = gameTime(p);
   updateHud(T);
@@ -627,7 +779,6 @@ const pointers = new Map<number, Lane>();
 
 frontC.addEventListener('pointerdown', e => {
   e.preventDefault();
-  if (G.mode === 'play' && audio.paused && !G.paused && G.countdown === 0) void audio.play().catch(() => {});
   const lane = laneAt(e.clientX);
   pointers.set(e.pointerId, lane);
   try { frontC.setPointerCapture(e.pointerId); } catch { /* fine */ }
@@ -643,10 +794,21 @@ frontC.addEventListener('pointerup', lift);
 frontC.addEventListener('pointercancel', lift);
 frontC.addEventListener('contextmenu', e => e.preventDefault());
 
+ui.calib.addEventListener('pointerdown', e => {
+  if ((e.target as HTMLElement).closest('button, a')) return;
+  e.preventDefault();
+  calibTap(evTime(e));
+});
+
 const held = new Set<string>();
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.code;
+  if (!ui.calib.hidden) {
+    if (k === 'Escape') closeCalibration(false);
+    else if (!e.repeat && k !== 'Tab' && k !== 'Enter') { e.preventDefault(); calibTap(evTime(e)); }
+    return;
+  }
   if (k in KEYS && G.mode === 'play' && !G.paused) {
     e.preventDefault();
     if (e.repeat || held.has(k)) return;
@@ -655,7 +817,7 @@ window.addEventListener('keydown', e => {
     press(lane, evTime(e));
     return;
   }
-  if (k === 'KeyM') { initSfx(); setMuted(!audio.muted); }
+  if (k === 'KeyM') { initSfx(); setMuted(!muted); }
   else if ((k === 'KeyP' || k === 'Escape') && G.mode === 'play') setPaused(!G.paused);
   else if ((k === 'Space' || k === 'Enter') && !ui.title.hidden) { e.preventDefault(); startRun(); }
   else if ((k === 'Space' || k === 'Enter') && !ui.over.hidden) { e.preventDefault(); startRun(); }
@@ -698,18 +860,22 @@ $('dNormal').addEventListener('click', () => pickDifficulty('normal'));
 $('dHard').addEventListener('click', () => pickDifficulty('hard'));
 $('tMinus').addEventListener('click', () => setOffset(offset * 1000 - 10));
 $('tPlus').addEventListener('click', () => setOffset(offset * 1000 + 10));
+$('tTest').addEventListener('click', startCalibration);
+$('calibUse').addEventListener('click', () => closeCalibration(true));
+$('calibAgain').addEventListener('click', startCalibration);
+$('calibDone').addEventListener('click', () => closeCalibration(false));
 $('calibApply').addEventListener('click', () => { setOffset(offset * 1000 + pendingShift); $('calib').hidden = true; });
 $('pause').addEventListener('click', () => setPaused(true));
 $('resume').addEventListener('click', () => setPaused(false));
 $('restart').addEventListener('click', () => { G.paused = false; startRun(); });
 $('quit').addEventListener('click', toTitle);
-ui.mute.addEventListener('click', () => { initSfx(); setMuted(!audio.muted); });
+ui.mute.addEventListener('click', () => { initSfx(); setMuted(!muted); });
 window.addEventListener('resize', relayout);
-document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
-audio.addEventListener('ended', () => { if (G.mode === 'play') finish(gameTime(performance.now() / 1000)); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { setPaused(true); if (calib.on) closeCalibration(false); } });
+player.onEnded = () => { if (G.mode === 'play') finish(gameTime(performance.now() / 1000)); };
 
 setMuted(store.get('muted') === '1');
-setOffset(offset * 1000);
+setOffset(offset * 1000, false);
 relayout();
 resetRun(G.difficulty);
 updateTitle();
@@ -723,7 +889,6 @@ if (still !== null) {
   document.body.classList.remove('title');
   ui.title.hidden = true;
   G.clock = 100;
-  clock.a0 = T + offset;
   const notes = G.chart.notes;
   for (let i = 0; i < notes.length && notes[i].t <= T; i++) {
     if (notes[i].kind === 'hold' && notes[i].te > T) { judge(i, 0); continue; }
@@ -742,14 +907,14 @@ if (still !== null) {
 
 // For poking at from the console (like window.crab on the video page).
 (window as unknown as { crabTeam: unknown }).crabTeam = {
-  G, TUNE, charts, audio, clock, get V() { return V; },
+  G, TUNE, charts, player, bg, get V() { return V; }, get offset() { return offset; },
   /** Jump the song (dev): notes before the new time count as hit. */
-  seek(t: number) { audio.currentTime = t; for (let i = 0; i < G.chart.notes.length && G.chart.notes[i].t < t; i++) if (!G.ns[i].res) G.ns[i].res = 'perfect'; },
+  seek(t: number) { player.play(t); for (let i = 0; i < G.chart.notes.length && G.chart.notes[i].t < t; i++) if (!G.ns[i].res) G.ns[i].res = 'perfect'; },
   /** Average ms to draw the paper world, catchers and highway at the current time. */
   bench(n = 24) {
     const T0 = gameTime(performance.now() / 1000);
     const t0 = performance.now();
-    for (let k = 0; k < n; k++) { lastStep = ''; frontDirty = true; render(T0 + k / FPS); }
+    for (let k = 0; k < n; k++) { bg.sync = true; frontDirty = true; render(T0 + k / FPS); }
     return (performance.now() - t0) / n;
   },
 };

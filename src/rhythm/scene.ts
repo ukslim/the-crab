@@ -67,7 +67,8 @@ const crowd: Fan[][] = (() => {
   const all: Fan[] = [];
   for (let r = 0; r < ROWS; r++) {
     const y = rowY(r), s = rowS(y);
-    const n = Math.round(WORLD_W / (76 * s));
+    // A little room between people (fewer figures to draw, and easier to read behind the highway).
+    const n = Math.round(WORLD_W / (88 * s));
     const step = (WORLD_W + 80) / n;
     const row: Fan[] = [];
     for (let i = 0; i < n; i++) {
@@ -163,8 +164,12 @@ function drawRow(ctx: CanvasRenderingContext2D, V: View, fans: Fan[], st: SceneS
   if (!vis.length) return;
   if (layer.width !== ctx.canvas.width || layer.height !== ctx.canvas.height) { layer.width = ctx.canvas.width; layer.height = ctx.canvas.height; }
   const k = V.K * V.dpr;
+  // Only the strip of screen this row can reach (raised arms to feet), so the shadow pass is small.
+  const y0 = Math.max(0, Math.floor((Math.min(...vis.map(f => f.y - 400 * f.s)) * V.K + V.oy) * V.dpr));
+  const y1 = Math.min(layer.height, Math.ceil((Math.max(...vis.map(f => f.y + 12 * f.s)) * V.K + V.oy) * V.dpr));
+  if (y1 <= y0) return;
   layerX.setTransform(1, 0, 0, 1, 0, 0);
-  layerX.clearRect(0, 0, layer.width, layer.height);
+  layerX.clearRect(0, y0, layer.width, y1 - y0);
   layerX.setTransform(k, 0, 0, k, V.ox * V.dpr, V.oy * V.dpr);
   const night = 1 - cast.day;
   for (const f of vis) {
@@ -178,7 +183,7 @@ function drawRow(ctx: CanvasRenderingContext2D, V: View, fans: Fan[], st: SceneS
   ctx.shadowBlur = Math.max(1, 4 * px);
   ctx.shadowOffsetX = 1.8 * px;
   ctx.shadowOffsetY = 2.8 * px;
-  ctx.drawImage(layer, 0, 0);
+  ctx.drawImage(layer, 0, y0, layer.width, y1 - y0, 0, y0, layer.width, y1 - y0);
   ctx.restore();
 }
 
@@ -239,11 +244,22 @@ function drawPhotos(ctx: CanvasRenderingContext2D, V: View, st: SceneState, ligh
   }
 }
 
+/** Draws the whole scene at once. */
 export function drawScene(ctx: CanvasRenderingContext2D, V: View, st: SceneState) {
+  for (const _ of drawSceneSteps(ctx, V, st)) { /* all of it */ }
+}
+
+/**
+ * The scene in slices: each yield is a point where the caller may stop for this display frame and
+ * carry on in the next, so the paper world can be drawn ahead into a back buffer a bit at a time and
+ * never hold up the highway.
+ */
+export function* drawSceneSteps(ctx: CanvasRenderingContext2D, V: View, st: SceneState): Generator<void> {
   const cast = castAt(st.song, { gb: st.gb, ts: st.ts, frame: st.frame, pulse: st.pulse });
   const energy = clamp01(cast.energy * (0.55 + 0.75 * st.hype) + (st.mode === 'done' ? 0.4 : 0));
   const sp = {
-    dayness: cast.day, energy, beatPulse: st.pulse, time: st.ts, beat: st.gb, fps: 12, seed: 7, view: V.sv,
+    // The sky, field and stage step at 4 fps (they barely move), the lights at 6.
+    dayness: cast.day, energy, beatPulse: st.pulse, time: st.ts, beat: st.gb, fps: 4, seed: 7, view: V.sv,
     lightsAlpha: st.mode === 'failed' ? Math.max(0.15, 1 - st.sinceEnd) : 0.85,
   };
   const { K, ox, oy, dpr } = V;
@@ -251,6 +267,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, V: View, st: SceneState
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   drawBackdrop(ctx, WORLD_W, WORLD_H, sp);
   drawDiscoBallLayer(ctx, WORLD_W, WORLD_H, sp);
+  yield;
 
   W();
   const g = cast.giant;
@@ -273,10 +290,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, V: View, st: SceneState
     ctx.restore();
   }
   drawSinger(ctx, SINGER.x, SINGER.y, SINGER.s, singerPose(st, cast), { light: cast.singerLight });
+  yield;
 
   const light = cast.crowdLight;
   const banner = st.song.ev.banner;
-  crowd.forEach((row, r) => {
+  for (let r = 0; r < crowd.length; r++) {
+    const row = crowd[r];
     if (r === 2 && banner && inRange([banner[0], banner[1] + 2], st.gb)) {
       const rise = smooth((st.gb - banner[0]) / 1.5) * smooth((banner[1] - st.gb) / 1.5);
       const bx = Math.max(560, V.wx0 + 130);
@@ -293,13 +312,16 @@ export function drawScene(ctx: CanvasRenderingContext2D, V: View, st: SceneState
         drawClawdia(ctx, CLAW.x, 650 - 160 * s + (1 - rise) * 500 * CLAW.s - 10 * up(st.gb) * s, s, cast.clawdia, cast.clawLight, st.frame);
       }
     }
-  });
+    yield;
+  }
   W();
   drawPhotos(ctx, V, st, light);
   drawDrones(ctx, V, st, light);
+  yield;
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawLightsOverlay(ctx, WORLD_W, WORLD_H, sp, { ball: false });
+  drawLightsOverlay(ctx, WORLD_W, WORLD_H, { ...sp, fps: 6 }, { ball: false });
+  yield;
   drawForeground(ctx, WORLD_W, WORLD_H, sp);
   if (cast.red > 0 && st.mode !== 'failed') {
     ctx.save();
@@ -351,6 +373,7 @@ export function drawCatchers(ctx: CanvasRenderingContext2D, V: View, st: SceneSt
     else if (c.holding) p = { ...p, shoulderL: 172, elbowL: 4, shoulderR: 172, elbowR: 4, bob: 6 + 2 * Math.sin(st.ts * 40) };
     else if (Math.min(c.sinceHit, c.sincePress) < 0.12) p = { ...p, shoulderL: 174, elbowL: 2, shoulderR: 174, elbowR: 2, bob: 10, head: -10 };
     if (st.sinceShout < 0.3 && st.mode === 'play') p = { ...fanMove('cheer', gb, 0, 7101 + i), bob: 12 };
-    drawFan(ctx, x, y, s, CATCHERS[i], jitterFan(p, st.frame, 7101 + i), { light, facing: 'back', seed: 7101 + i, night: 1 - cast.day });
+    // No per-piece shadows: the canvas has one CSS drop shadow (cheap to redraw on every tap).
+    drawFan(ctx, x, y, s, CATCHERS[i], jitterFan(p, st.frame, 7101 + i), { light, facing: 'back', seed: 7101 + i, night: 1 - cast.day, shadow: false });
   }
 }

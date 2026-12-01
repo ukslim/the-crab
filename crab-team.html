@@ -17,7 +17,7 @@
   body { font: 600 15px/1.3 "Avenir Next", "Trebuchet MS", system-ui, sans-serif; color: var(--ink);
          -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
   canvas.layer { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #front { touch-action: none; }
+  #front { touch-action: none; filter: drop-shadow(2px 4px 2px rgba(40, 20, 10, .4)); }
 
   /* HUD: paper strips over the sky. Only the buttons take pointer events. */
   #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .3s; }
@@ -97,7 +97,8 @@
   .seg button { font: inherit; font-weight: 700; border: 0; border-radius: 4px; padding: 6px 14px; background: none; color: var(--muted); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 1px 2px 0 #2a1a1430; }
   .timing { font-size: 13px; color: var(--muted); }
-  .timing button { font: inherit; font-weight: 800; width: 28px; height: 26px; border: 0; border-radius: 4px; background: #efe4cc; color: var(--ink); cursor: pointer; }
+  .timing button:not(.plain) { font: inherit; font-weight: 800; width: 28px; height: 26px; border: 0; border-radius: 4px; background: #efe4cc; color: var(--ink); cursor: pointer; }
+  .timing .plain { font-size: 13px; padding: 2px 4px; }
   .timing output { display: inline-block; min-width: 54px; font-variant-numeric: tabular-nums; color: var(--ink); }
   .sheet .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
   .sheet .note a { color: var(--ink); }
@@ -109,6 +110,11 @@
   .claws .off { opacity: .2; filter: grayscale(1); }
   .best { font-size: 15px; color: var(--muted); margin: 10px 0 0; }
   .newbest { color: var(--crab); font-weight: 800; }
+  #calibPanel { background: #2a1a14e8; cursor: pointer; touch-action: none; }
+  #calibPanel .sheet { transition: transform .08s; }
+  #calibPanel .sheet.tap { animation: tapPulse .15s; }
+  #calibTaps { font-size: 40px; min-height: 1.2em; }
+  @keyframes tapPulse { 50% { transform: rotate(-.8deg) scale(1.03); } }
   #calib { background: #fff3c4; border-radius: 4px; padding: 6px 10px; font-size: 13px; margin: 10px 0 0; }
   #calib[hidden] { display: none; }
   @media (max-height: 560px) { .sheet { padding: 12px 18px; } .sheet ul { margin-bottom: 8px; } .sheet li { margin: 2px 0; font-size: 14px; } .sheet .sub { margin: 6px 0 8px; } .big { font-size: 40px; } }
@@ -147,7 +153,7 @@
     <div class="row"><div class="seg" role="group" aria-label="Difficulty"><button id="dNormal" aria-pressed="true">Normal</button><button id="dHard" aria-pressed="false">Hard</button></div></div>
     <button class="go" id="play">Play</button>
     <p class="best" id="bestTitle"></p>
-    <p class="note timing">Taps feel early or late? Timing <button id="tMinus" aria-label="Earlier">−</button> <output id="tVal">0 ms</output> <button id="tPlus" aria-label="Later">+</button></p>
+    <p class="note timing">Crabs out of step with the music? <button class="plain" id="tTest">Take the tap test</button><br />or set the timing yourself: <button id="tMinus" aria-label="Earlier">−</button> <output id="tVal">0 ms</output> <button id="tPlus" aria-label="Later">+</button></p>
     <p class="note">Sound on: the song is the game. Wired headphones keep the timing tightest. <a href="./">← Back to The Crab</a></p>
   </div>
 </div>
@@ -166,6 +172,17 @@
     <p id="calib" hidden><span id="calibText"></span> <button class="plain" id="calibApply">Adjust timing</button></p>
     <p style="margin: 14px 0 0"><button class="go" id="again">Play again</button></p>
     <p class="note"><button class="plain" id="toTitle">Change difficulty</button> · <a href="./">← Back to The Crab</a></p>
+  </div>
+</div>
+
+<div class="panel" id="calibPanel" hidden>
+  <div class="sheet">
+    <h2>Tap to the beat</h2>
+    <p class="sub">Listen to the band and tap anywhere (or press any key) on every beat, for about twelve seconds. Use your ears, not your eyes.</p>
+    <div class="big" id="calibTaps">Get ready…</div>
+    <p id="calibResult" class="sub"></p>
+    <button class="go" id="calibUse" hidden>Use this</button>
+    <p class="note"><button class="plain" id="calibAgain">Start again</button> · <button class="plain" id="calibDone">Back</button></p>
   </div>
 </div>
 
