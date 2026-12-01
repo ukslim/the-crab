@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>The Crab: Lost in the Crowd</title>
+<meta name="description" content="Lost in the Crowd: find your mates in the festival crowd before the set ends. A paper-puppet game from The Crab." />
+<meta property="og:title" content="Lost in the Crowd" />
+<meta property="og:description" content="Find your mates in the festival crowd before the set ends." />
+<meta property="og:image" content="thumbs/game.jpg" />
+<meta name="theme-color" content="#2a1a14" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
+<style>
+  :root { --paper: #efe4cc; --card: #fbf6ea; --ink: #2a1a14; --muted: #7a5f48; --crab: #e8452a; --barH: 46px; --top: env(safe-area-inset-top, 0px); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1a14; overscroll-behavior: none; }
+  body { font: 600 15px/1.3 "Avenir Next", "Trebuchet MS", system-ui, sans-serif; color: var(--ink);
+         -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  /* HUD: paper strips over the sky. Only the buttons take pointer events. */
+  #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .3s; }
+  body.title #hud { opacity: 0; }
+  #bar { position: absolute; left: 0; right: 0; top: var(--top); height: var(--barH); display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  .pill { background: var(--card); border-radius: 6px; box-shadow: 3px 4px 0 #2a1a1440; height: 34px; display: flex; align-items: center; padding: 0 10px; white-space: nowrap; }
+  #bar a, #bar button { pointer-events: auto; border: 0; font: inherit; color: var(--ink); cursor: pointer; text-decoration: none; justify-content: center; min-width: 38px; }
+  #bar a:hover, #bar button:hover { background: var(--crab); color: #fff; }
+  #score { min-width: 70px; justify-content: flex-end; font-size: 19px; font-variant-numeric: tabular-nums; transform: rotate(-1.5deg); }
+  #timer { flex: 1; position: relative; padding: 0; overflow: hidden; transform: rotate(.6deg); }
+  #fill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #7cc46a; transition: width .15s linear, background .3s; }
+  #timer.low #fill { background: var(--crab); }
+  #timer.low #secs { animation: throb .5s infinite alternate; }
+  #secs { position: relative; width: 100%; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
+  #found { gap: 6px; font-size: 18px; transform: rotate(-.8deg); font-variant-numeric: tabular-nums; }
+  #found::before { content: ""; width: 14px; height: 16px; background: #fff; border: 3px solid #fff; border-bottom-width: 6px; box-shadow: 0 0 0 1px #2a1a1440, inset 0 0 0 8px #8ecae6; transform: rotate(-6deg); }
+  #found.bump { animation: bump .35s; }
+  #mute svg { width: 20px; height: 20px; fill: currentColor; }
+  @keyframes throb { to { transform: scale(1.15); } }
+  @keyframes bump { 50% { transform: scale(1.3) rotate(-4deg); } }
+
+  /* The mate's card and the big screen. Top row by default; a left column on short landscape screens. */
+  #cards { position: absolute; top: calc(var(--top) + var(--barH) + 4px); left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  #card { position: relative; background: var(--card); border-radius: 4px; padding: 6px 6px 8px; box-shadow: 4px 6px 0 #2a1a1440; transform: rotate(-1.5deg);
+          width: min(40vw, 260px, 25vh); }
+  #card .lbl { font-size: min(12px, 2.9vw); letter-spacing: .06em; white-space: nowrap;text-transform: uppercase; color: var(--muted); text-align: center; margin: 0 0 4px; }
+  #mate { display: block; width: 100%; aspect-ratio: 1 / 1.02; border-radius: 2px; }
+  #stamp { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%) rotate(-14deg) scale(2); opacity: 0; transition: transform .15s ease-in, opacity .15s;
+           border: 4px solid var(--crab); color: var(--crab); border-radius: 6px; padding: 2px 10px; font-size: 24px; font-weight: 800; letter-spacing: .05em; background: #fbf6eacc; }
+  #stamp.show { opacity: 1; transform: translate(-50%, -50%) rotate(-14deg) scale(1); }
+  #screen { position: relative; background: #1b1b24; border-radius: 6px; padding: 6px; box-shadow: 4px 6px 0 #0006; transform: rotate(1deg);
+            width: min(46vw, 340px, 33vh); }
+  #singer { display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: 2px; }
+  #screen::after { content: ""; position: absolute; inset: 6px; border-radius: 2px; pointer-events: none;
+                   background: repeating-linear-gradient(#0000 0 2px, #0002 2px 3px); }
+  .live { position: absolute; right: 12px; top: 10px; color: #fff; font-size: 10px; letter-spacing: .12em; background: #e8452acc; border-radius: 3px; padding: 1px 5px; z-index: 1; }
+  body.side #cards { flex-direction: column; right: auto; width: min(24vw, 150px); align-items: stretch; }
+  body.side #card, body.side #screen { width: 100%; }
+  body.side #mate { aspect-ratio: 1 / .86; }
+  body.side #card .lbl { font-size: 10px; margin-bottom: 2px; }
+
+  /* Floating score text. */
+  #fx { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .pop { position: absolute; transform: translate(-50%, -50%); font-weight: 800; font-size: 22px; color: #fff; white-space: nowrap;
+         text-shadow: 2px 2px 0 #2a1a14, -1px -1px 0 #2a1a14, 1px -1px 0 #2a1a14, -1px 1px 0 #2a1a14; animation: rise 1s ease-out forwards; }
+  .pop.bad { color: #ffb3a6; }
+  .pop.time { color: #c9f7b5; font-size: 18px; }
+  .pop.shout { font-size: clamp(28px, 7vw, 56px); color: #ffe066; animation-duration: 1.2s; }
+  .pop.small { font-size: 15px; }
+  @keyframes rise { 0% { opacity: 0; transform: translate(-50%, -30%) scale(.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+                    100% { opacity: 0; transform: translate(-50%, -160%) scale(1); } }
+  .flying { position: fixed; left: 0; top: 0; z-index: 5; pointer-events: none; transition: transform .6s cubic-bezier(.5, -0.3, .6, 1); box-shadow: 2px 3px 0 #0004; }
+
+  /* Title, game over and pause cards. */
+  .panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #2a1a1455; z-index: 10; }
+  .panel[hidden] { display: none; }
+  .sheet { background: var(--card); border-radius: 6px; box-shadow: 6px 9px 0 #2a1a1460; padding: 22px 24px 20px; max-width: 440px; width: 100%; max-height: 100%; overflow: auto;
+           transform: rotate(-.8deg); text-align: center; font-weight: 500; }
+  .sheet h1, .sheet h2 { margin: 0; color: var(--crab); font-weight: 800; line-height: 1; letter-spacing: -.01em; text-shadow: 3px 3px 0 #2a1a1425; }
+  .sheet h1 { font-size: clamp(36px, 10vw, 52px); }
+  .sheet h1 span { display: inline-block; }
+  .sheet h1 span:nth-child(odd) { transform: rotate(-3deg); }
+  .sheet h1 span:nth-child(even) { transform: rotate(2deg) translateY(3px); }
+  .sheet h2 { font-size: 36px; }
+  .sheet .sub { color: var(--muted); margin: 10px 0 14px; }
+  .sheet ul { text-align: left; margin: 0 0 18px; padding-left: 20px; }
+  .sheet li { margin: 5px 0; }
+  .sheet button { font-family: inherit; font-size: 22px; font-weight: 800; line-height: 1;color: #fff; background: var(--crab); border: 0; border-radius: 6px; padding: 14px 40px; cursor: pointer;
+                  box-shadow: 4px 5px 0 #2a1a1460; transform: rotate(-2deg); transition: transform .15s; }
+  .sheet button:hover, .sheet button:focus-visible { transform: rotate(1deg) scale(1.05); outline: none; }
+  .sheet .note { font-size: 13px; color: var(--muted); margin: 14px 0 0; }
+  .sheet .note a { color: var(--ink); }
+  .big { font-size: 54px; font-weight: 800; margin: 4px 0; font-variant-numeric: tabular-nums; }
+  #album { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin: 8px 0 16px; }
+  #album canvas { box-shadow: 2px 3px 0 #2a1a1430; }
+  #albumTitle { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
+  .best { font-size: 15px; color: var(--muted); margin: 12px 0 0; }
+  .newbest { color: var(--crab); font-weight: 800; }
+  @media (max-height: 520px) { .sheet { padding: 14px 18px; } .sheet ul { margin-bottom: 10px; } .sheet li { margin: 2px 0; font-size: 14px; } .sheet .sub { margin: 6px 0 8px; } }
+</style>
+<script data-goatcounter="https://ukslim.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</head>
+<body class="title">
+<canvas id="c" aria-label="The festival crowd. Tap your mate."></canvas>
+
+<div id="hud">
+  <div id="bar">
+    <a class="pill" href="./" aria-label="Back to The Crab" title="Back to The Crab">←</a>
+    <div class="pill" id="score" aria-label="Score">0</div>
+    <div class="pill" id="timer" aria-label="Time left"><div id="fill"></div><span id="secs">45</span></div>
+    <div class="pill" id="found" title="Mates found" aria-label="Mates found"><span id="foundN">0</span></div>
+    <button class="pill" id="mute" aria-label="Mute" title="Mute (M)"></button>
+  </div>
+  <div id="cards">
+    <div id="card"><div class="lbl">Find your mate</div><canvas id="mate"></canvas><div id="stamp">FOUND!</div></div>
+    <div id="screen"><canvas id="singer"></canvas><span class="live">LIVE</span></div>
+  </div>
+</div>
+<div id="fx"></div>
+
+<div class="panel" id="titlePanel">
+  <div class="sheet">
+    <h1><span>Lost</span> <span>in</span> <span>the</span> <span>Crowd</span></h1>
+    <p class="sub">Your mates keep wandering off. Find them before the set ends.</p>
+    <ul>
+      <li>Your mate is on the card. Tap them in the crowd.</li>
+      <li>Quick finds score more, and each one buys you time. Wrong taps cost three seconds.</li>
+      <li>Watch out for lookalikes.</li>
+      <li>Stuck? A drone comes to help, for fewer points.</li>
+      <li>If Clawdia pops up, tap her for extra time.</li>
+    </ul>
+    <button id="play">Play</button>
+    <p class="best" id="bestTitle"></p>
+    <p class="note">The song plays while you search. <a href="./">← Back to The Crab</a></p>
+  </div>
+</div>
+
+<div class="panel" id="overPanel" hidden>
+  <div class="sheet">
+    <h2>That's the set!</h2>
+    <p class="sub" id="result"></p>
+    <div class="big" id="final">0</div>
+    <p class="best" id="bestOver"></p>
+    <div id="albumTitle"></div>
+    <div id="album"></div>
+    <button id="again">Play again</button>
+    <p class="note"><a href="./">← Back to The Crab</a></p>
+  </div>
+</div>
+
+<div class="panel" id="pausePanel" hidden>
+  <div class="sheet">
+    <h2>Paused</h2>
+    <p class="sub">Your mates will wait.</p>
+    <button id="resume">Carry on</button>
+  </div>
+</div>
+
+<script type="module" src="/src/game/main.ts"></script>
+</body>
+</html>
