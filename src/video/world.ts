@@ -350,6 +350,28 @@ function drawPhotos(ctx: CanvasRenderingContext2D, st: St, light: Lighting) {
   }
 }
 
+// ---------------------------------------------------------------- for other pages
+
+/**
+ * What the video's cast is doing at a frame, for pages that stage them their own way (the rhythm
+ * game draws the singer, Clawdia and the giant crab in its own scene, in step with the video).
+ */
+export function castAt(song: Song, fi: FrameInfo) {
+  const st = stateAt(song, fi);
+  return {
+    singer: singerPose(st),
+    singerLight: lighting(st, 0.9),
+    crowdLight: lighting(st, 0.3),
+    clawdia: { ...clawdiaPose(st, scannedNow(st)), paint: isPink(st) ? 'pink' : 'red' } as ClawdiaPose,
+    clawdiaScale: crabScale(st),
+    clawLight: lighting(st, 0.4),
+    giant: giantAt(st),
+    giantLight: lighting(st, 0.85),
+    day: st.day, energy: st.energy, red: st.red, barColor: st.barColor, voc: st.voc,
+  };
+}
+export type Cast = ReturnType<typeof castAt>;
+
 // ---------------------------------------------------------------- anchors for the camera
 
 /** Named world points the shot list can aim at. Some depend on the song (moving things). */
