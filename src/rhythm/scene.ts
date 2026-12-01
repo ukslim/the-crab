@@ -7,7 +7,7 @@
 // Everything here is drawn on the stepped 12 fps paper frame. The notes go on their own canvas
 // on top, at full frame rate (highway.ts), and the three catchers on a third canvas above that.
 
-import { drawBackdrop, drawDiscoBallLayer, drawForeground, drawLightsOverlay, layout, crowdArea, type SceneView } from '../scenery';
+import { drawBackdropSteps, drawDiscoBallLayer, drawForeground, drawLightsOverlay, layout, crowdArea, type SceneView } from '../scenery';
 import { drawSinger, danceMove, POSES, hash01, type Lighting, type SingerPose } from '../singer';
 import { makeFan, fanMove, lerpFan, jitterFan, drawFan, FAN_HEIGHT, type FanLook, type FanMove, type FanPose } from '../crowd/fan';
 import { drawClawdia } from '../props/clawdia';
@@ -265,7 +265,7 @@ export function* drawSceneSteps(ctx: CanvasRenderingContext2D, V: View, st: Scen
   const { K, ox, oy, dpr } = V;
   const W = () => ctx.setTransform(K * dpr, 0, 0, K * dpr, ox * dpr, oy * dpr);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawBackdrop(ctx, WORLD_W, WORLD_H, sp);
+  yield* drawBackdropSteps(ctx, WORLD_W, WORLD_H, sp);
   drawDiscoBallLayer(ctx, WORLD_W, WORLD_H, sp);
   yield;
 

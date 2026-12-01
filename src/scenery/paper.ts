@@ -185,9 +185,13 @@ function sprite(c: RGB): HTMLCanvasElement {
   return s;
 }
 
+/** Counts glows drawn into a glow surface, so a layer that drew none can skip compositing it. */
+export const glowStats = { n: 0 };
+
 /** Soft additive glow at (x, y). */
 export function glow(rc: RC, x: number, y: number, r: number, c: RGB, a: number) {
   if (a <= 0.003 || r <= 0) return;
+  if (rc.gctx) glowStats.n++;
   const ctx = rc.gctx ?? rc.ctx;
   const prevA = ctx.globalAlpha, prevOp = ctx.globalCompositeOperation;
   ctx.globalAlpha = Math.min(1, a);

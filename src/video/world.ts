@@ -7,7 +7,7 @@
 // World units are a fixed 1920 x 1080 frame; the camera zooms into it.
 // Everything is a pure function of the stepped beat `gb` and time `ts`.
 
-import { drawBackdrop, drawDiscoBallLayer, drawForeground, drawLightsOverlay, stageSpot, crowdArea, layout, type SceneView } from '../scenery';
+import { drawBackdropSteps, drawDiscoBallLayer, drawForeground, drawLightsOverlay, stageSpot, crowdArea, layout, type SceneView } from '../scenery';
 import {
   drawSinger, danceMove, paperPose, eyesWithBlink, offsetPose, lerpPose, POSES,
   type SingerPose, type Lighting, hash01,
@@ -424,7 +424,9 @@ export function anchor(name: string, song: Song, gb: number): [number, number] {
 // ---------------------------------------------------------------- crowd batching
 // Small figures are drawn without per-piece shadows into an offscreen layer, a row
 // at a time, and each row gets one paper drop shadow. Close-up figures are drawn
-// directly with full shadows.
+// directly with full shadows. Only the strip of screen a row can reach (a flag held
+// up, to the feet) is stamped and cleared: full-screen copies with a blurred shadow,
+// one per row, were most of the cost on slow devices.
 
 const batch = (() => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d')! }; })();
 
@@ -432,35 +434,50 @@ class Rows {
   private open = false;
   private rowY = -1e9;
   private rowS = 1;
+  /** World-y extent of the open row's figures. */
+  private top = Infinity;
+  private bottom = -Infinity;
+  /** Rows stamped so far (a caller drawing in slices can stop after each). */
+  flushes = 0;
   constructor(private ctx: CanvasRenderingContext2D, private vp: Viewport, private K: number, private m: DOMMatrix, private day: number) {
     if (batch.c.width !== vp.cw || batch.c.height !== vp.ch) { batch.c.width = vp.cw; batch.c.height = vp.ch; }
+    batch.x.setTransform(1, 0, 0, 1, 0, 0);
+    batch.x.clearRect(0, 0, vp.cw, vp.ch);
   }
   /** Context to draw a small figure at feet-y `y` into (starts a new row when y moves on). */
   small(y: number, s: number): CanvasRenderingContext2D {
     if (this.open && Math.abs(y - this.rowY) > 24) this.flush();
     if (!this.open) {
-      const b = batch.x;
-      b.setTransform(1, 0, 0, 1, 0, 0);
-      b.clearRect(0, 0, this.vp.cw, this.vp.ch);
-      b.setTransform(this.m);
+      batch.x.setTransform(this.m);
       this.open = true; this.rowY = y; this.rowS = s;
     }
+    // Feet up past a flag held high by the tallest people.
+    this.top = Math.min(this.top, y - 600 * s);
+    this.bottom = Math.max(this.bottom, y + 30 * s);
     return batch.x;
   }
   flush() {
     if (!this.open) return;
-    const c = this.ctx;
-    c.save();
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    const px = this.K * this.rowS;
-    const a = 0.3 + 0.25 * (1 - this.day);
-    c.shadowColor = this.day > 0.5 ? `rgba(70,40,20,${a})` : `rgba(5,5,25,${a})`;
-    c.shadowBlur = Math.max(1, 4 * px);
-    c.shadowOffsetX = 1.6 * px;
-    c.shadowOffsetY = 2.6 * px;
-    c.drawImage(batch.c, 0, 0);
-    c.restore();
+    const { m } = this;
+    const y0 = Math.max(0, Math.floor(m.d * this.top + m.f) - 2), y1 = Math.min(this.vp.ch, Math.ceil(m.d * this.bottom + m.f) + 2);
+    if (y1 > y0) {
+      const c = this.ctx;
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      const px = this.K * this.rowS;
+      const a = 0.3 + 0.25 * (1 - this.day);
+      c.shadowColor = this.day > 0.5 ? `rgba(70,40,20,${a})` : `rgba(5,5,25,${a})`;
+      c.shadowBlur = Math.max(1, 4 * px);
+      c.shadowOffsetX = 1.6 * px;
+      c.shadowOffsetY = 2.6 * px;
+      c.drawImage(batch.c, 0, y0, this.vp.cw, y1 - y0, 0, y0, this.vp.cw, y1 - y0);
+      c.restore();
+      batch.x.setTransform(1, 0, 0, 1, 0, 0);
+      batch.x.clearRect(0, y0, this.vp.cw, y1 - y0);
+    }
     this.open = false;
+    this.top = Infinity; this.bottom = -Infinity;
+    this.flushes++;
   }
 }
 
@@ -478,6 +495,16 @@ export function cameraMatrix(vp: Viewport, cam: Cam): { K: number; cx: number; c
 }
 
 export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: SceneId, cam: Cam, fi: FrameInfo, song: Song) {
+  const gen = drawWorldSteps(ctx, vp, scene, cam, fi, song);
+  while (!gen.next().done) { /* all of it */ }
+}
+
+/**
+ * drawWorld in slices: it yields after each backdrop layer, after the stage, and after each row of
+ * the crowd, so a player drawing the next frame ahead can spread it over several display frames.
+ * Nothing else may draw into `ctx` (or use the crowd batch) until it has finished.
+ */
+export function* drawWorldSteps(ctx: CanvasRenderingContext2D, vp: Viewport, scene: SceneId, cam: Cam, fi: FrameInfo, song: Song): Generator<void> {
   const st = stateAt(song, fi);
   const { K, cx, cy } = cameraMatrix(vp, cam);
   const flip = scene === 'crowd';
@@ -491,7 +518,8 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
     lightsAlpha: Math.max(0.22, Math.min(1, 1.3 - 0.32 * cam.z)),
   };
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawBackdrop(ctx, WORLD_W, WORLD_H, sp);
+  yield* drawBackdropSteps(ctx, WORLD_W, WORLD_H, sp);
+  yield;
 
   ctx.setTransform(K, 0, 0, K, vp.cw / 2 - cx * K, vp.ch / 2 - cy * K);
   const vis = (x: number, y: number, r: number) =>
@@ -506,6 +534,9 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
     if (claw.vis) drawClawdia(ctx, claw.x, claw.y, claw.s, { ...clawdiaPose(st, scanned), paint: isPink(st) ? 'pink' : 'red' }, clawLight(st, scene === 'crowd' ? 0.55 : 0.4), fi.frame);
   };
   const ds = drones(scene, st);
+  /** Stop for this slice after each finished row. */
+  let flushes = 0;
+  const rowDone = () => rows.flushes !== flushes && (flushes = rows.flushes, true);
 
   if (scene === 'stage') {
     // The disco ball hangs in front of the canopy but behind the giant crab.
@@ -523,6 +554,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
       ctx.restore();
     }
     drawSinger(ctx, spot.x, spot.y, SINGER_SCALE, singerPose(st), { light: lighting(st, 0.9) });
+    yield;
     let clawDone = false;
     for (const f of stageCrowd) {
       if (!clawDone && f.y > stageRowY(1) + 20) { drawClaw(); clawDone = true; }
@@ -531,6 +563,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
       const small = isSmall(f.s);
       if (!small) rows.flush();
       drawFan(small ? rows.small(f.y, f.s) : ctx, f.x, f.y, f.s, look, pose, { light: crowdLight, facing: 'back', seed: f.seed, shadow: !small, night: 1 - st.day });
+      if (rowDone()) yield;
     }
     rows.flush();
     for (const d of ds) if (d.visible) { drawDroneBeam(ctx, d.x, d.y, d.s, d.pose); drawDrone(ctx, d.x, d.y, d.s, d.pose, crowdLight, fi.frame); }
@@ -563,11 +596,13 @@ export function drawWorld(ctx: CanvasRenderingContext2D, vp: Viewport, scene: Sc
       const small = isSmall(f.s);
       if (!small) rows.flush();
       drawFan(small ? rows.small(f.y, f.s) : ctx, f.x, f.y, f.s, look, pose, { light: crowdLight, facing: 'front', seed: f.seed, shadow: !small, night: 1 - st.day, screen: st.day < 0.5 ? '#dff4ff' : undefined });
+      if (rowDone()) yield;
     }
     rows.flush();
     drawPhotos(ctx, st, crowdLight);
     for (const d of ds) if (d.visible) drawDrone(ctx, d.x, d.y, d.s, d.pose, crowdLight, fi.frame);
   }
+  yield;
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (scene === 'stage') drawLightsOverlay(ctx, WORLD_W, WORLD_H, sp, { ball: false });
