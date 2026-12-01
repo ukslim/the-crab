@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>The Crab: Crab Team!</title>
+<meta name="description" content="Crab Team! A paper-puppet rhythm game to The Crab: bop the crowd-surfing crabs on the beat and shout back CRAB TEAM!" />
+<meta property="og:title" content="Crab Team!" />
+<meta property="og:description" content="Bop the crowd-surfing crabs on the beat and shout back CRAB TEAM!" />
+<meta property="og:image" content="thumbs/crab-team.jpg" />
+<meta name="theme-color" content="#2a1a14" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦀</text></svg>" />
+<style>
+  :root { --paper: #efe4cc; --card: #fbf6ea; --ink: #2a1a14; --muted: #7a5f48; --crab: #e8452a; --barH: 46px; --top: env(safe-area-inset-top, 0px); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1a14; overscroll-behavior: none; }
+  body { font: 600 15px/1.3 "Avenir Next", "Trebuchet MS", system-ui, sans-serif; color: var(--ink);
+         -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+  canvas.layer { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #front { touch-action: none; }
+
+  /* HUD: paper strips over the sky. Only the buttons take pointer events. */
+  #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .3s; }
+  body.title #hud { opacity: 0; }
+  #bar { position: absolute; left: 0; right: 0; top: var(--top); height: var(--barH); display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  .pill { background: var(--card); border-radius: 6px; box-shadow: 3px 4px 0 #2a1a1440; height: 34px; display: flex; align-items: center; padding: 0 10px; white-space: nowrap; }
+  #bar a, #bar button { pointer-events: auto; border: 0; font: inherit; color: var(--ink); cursor: pointer; text-decoration: none; justify-content: center; min-width: 38px; }
+  #bar a:hover, #bar button:hover { background: var(--crab); color: #fff; }
+  #score { min-width: 84px; justify-content: flex-end; gap: 6px; font-size: 19px; font-variant-numeric: tabular-nums; transform: rotate(-1.5deg); }
+  #mult { font-size: 13px; color: #fff; background: var(--crab); border-radius: 4px; padding: 1px 4px; }
+  #mult:empty { display: none; }
+  #hype { flex: 1 1 0; min-width: 0; position: relative; padding: 0; overflow: hidden; transform: rotate(.6deg); }
+  #fill { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: #7cc46a; transition: width .15s linear, background .3s; }
+  #hype.low #fill { background: var(--crab); }
+  #hype.low #hlbl { animation: throb .4s infinite alternate; }
+  #hype.high #fill { background: #ffd23f; }
+  #hlbl { position: relative; width: 100%; text-align: center; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; }
+  #progress { position: absolute; left: 0; bottom: 0; height: 3px; background: #2a1a1460; width: 0; }
+  #bar svg { width: 20px; height: 20px; fill: currentColor; }
+  @keyframes throb { to { transform: scale(1.12); } }
+
+  /* The lyric on a paper strip; crowd parts in red. */
+  #lyric { position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; top: calc(var(--top) + var(--barH) + 6px); transform: rotate(-.6deg); max-width: calc(100% - 24px);
+           background: #fbf6eaee; border-radius: 4px; box-shadow: 3px 4px 0 #2a1a1430; padding: 4px 12px; font-size: clamp(13px, 3.6vw, 18px); text-align: center; transition: opacity .2s; }
+  #lyric:empty { opacity: 0; }
+  #lyric span { color: #2a1a1466; transition: color .08s; }
+  #lyric span.on { color: var(--ink); }
+  #lyric span.crowd { color: #e8452a66; }
+  #lyric span.crowd.on { color: var(--crab); font-weight: 800; }
+
+  /* Combo counter, over the middle of the highway. */
+  #combo { position: absolute; left: 50%; transform: translate(-50%, -50%); text-align: center; color: #fff; pointer-events: none; opacity: .92;
+           text-shadow: 2px 2px 0 #2a1a14, -1px -1px 0 #2a1a14, 1px -1px 0 #2a1a14, -1px 1px 0 #2a1a14; transition: opacity .2s; }
+  #combo b { display: block; font-size: clamp(30px, 8vw, 54px); line-height: 1; font-variant-numeric: tabular-nums; }
+  #combo small { font-size: 12px; letter-spacing: .2em; text-transform: uppercase; }
+  #combo.hide { opacity: 0; }
+  #combo.bump b { animation: bump .3s; }
+  @keyframes bump { 40% { transform: scale(1.35) rotate(-4deg); } }
+
+  /* Floating judgement text. */
+  #fx { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .pop { position: absolute; transform: translate(-50%, -50%); font-weight: 800; font-size: 20px; color: #fff; white-space: nowrap;
+         text-shadow: 2px 2px 0 #2a1a14, -1px -1px 0 #2a1a14, 1px -1px 0 #2a1a14, -1px 1px 0 #2a1a14; animation: rise .7s ease-out forwards; }
+  .pop.perfect { color: #ffe066; }
+  .pop.good { color: #c9f7b5; }
+  .pop.ok { color: #cfe8ff; font-size: 17px; }
+  .pop.miss { color: #ffb3a6; font-size: 17px; }
+  .pop.shout { font-size: clamp(30px, 9vw, 64px); color: #ffe066; animation-duration: .9s; }
+  .pop.note { font-size: 15px; }
+  @keyframes rise { 0% { opacity: 0; transform: translate(-50%, -30%) scale(.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+                    100% { opacity: 0; transform: translate(-50%, -140%) scale(1); } }
+  #count { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); font-size: 72px; font-weight: 800; color: #ffe066; pointer-events: none;
+           text-shadow: 3px 3px 0 #2a1a14, -2px -2px 0 #2a1a14, 2px -2px 0 #2a1a14, -2px 2px 0 #2a1a14; z-index: 11; }
+  #count:empty { display: none; }
+
+  /* Title, results and pause cards. */
+  .panel { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #2a1a1455; z-index: 10; }
+  .panel[hidden] { display: none; }
+  .sheet { background: var(--card); border-radius: 6px; box-shadow: 6px 9px 0 #2a1a1460; padding: 20px 24px 18px; max-width: 450px; width: 100%; max-height: 100%; overflow: auto;
+           transform: rotate(-.8deg); text-align: center; font-weight: 500; }
+  .sheet h1, .sheet h2 { margin: 0; color: var(--crab); font-weight: 800; line-height: 1; letter-spacing: -.01em; text-shadow: 3px 3px 0 #2a1a1425; }
+  .sheet h1 { font-size: clamp(40px, 12vw, 60px); }
+  .sheet h1 span { display: inline-block; }
+  .sheet h1 span:nth-child(odd) { transform: rotate(-3deg); }
+  .sheet h1 span:nth-child(even) { transform: rotate(2deg) translateY(3px); }
+  .sheet h2 { font-size: 34px; }
+  .sheet .sub { color: var(--muted); margin: 10px 0 12px; }
+  .sheet ul { text-align: left; margin: 0 0 14px; padding-left: 20px; }
+  .sheet li { margin: 5px 0; }
+  .sheet kbd { font: inherit; font-size: 12px; background: #efe4cc; border-radius: 3px; padding: 0 4px; box-shadow: 0 1px 0 #2a1a1440; }
+  .sheet .go { font-family: inherit; font-size: 22px; font-weight: 800; line-height: 1; color: #fff; background: var(--crab); border: 0; border-radius: 6px; padding: 14px 40px; cursor: pointer;
+               box-shadow: 4px 5px 0 #2a1a1460; transform: rotate(-2deg); transition: transform .15s; }
+  .sheet .go:hover, .sheet .go:focus-visible { transform: rotate(1deg) scale(1.05); outline: none; }
+  .sheet .plain { font: inherit; font-size: 15px; background: none; border: 0; color: var(--ink); text-decoration: underline; cursor: pointer; padding: 6px 10px; }
+  .row { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+  .seg { display: inline-flex; background: #efe4cc; border-radius: 6px; padding: 3px; gap: 3px; }
+  .seg button { font: inherit; font-weight: 700; border: 0; border-radius: 4px; padding: 6px 14px; background: none; color: var(--muted); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 1px 2px 0 #2a1a1430; }
+  .timing { font-size: 13px; color: var(--muted); }
+  .timing button { font: inherit; font-weight: 800; width: 28px; height: 26px; border: 0; border-radius: 4px; background: #efe4cc; color: var(--ink); cursor: pointer; }
+  .timing output { display: inline-block; min-width: 54px; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .sheet .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
+  .sheet .note a { color: var(--ink); }
+  .big { font-size: 52px; font-weight: 800; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 10px 0 6px; }
+  .stats div { background: #efe4cc; border-radius: 4px; padding: 4px 2px; font-size: 12px; color: var(--muted); }
+  .stats b { display: block; font-size: 19px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .claws { font-size: 26px; letter-spacing: 4px; margin: 4px 0 0; }
+  .claws .off { opacity: .2; filter: grayscale(1); }
+  .best { font-size: 15px; color: var(--muted); margin: 10px 0 0; }
+  .newbest { color: var(--crab); font-weight: 800; }
+  #calib { background: #fff3c4; border-radius: 4px; padding: 6px 10px; font-size: 13px; margin: 10px 0 0; }
+  #calib[hidden] { display: none; }
+  @media (max-height: 560px) { .sheet { padding: 12px 18px; } .sheet ul { margin-bottom: 8px; } .sheet li { margin: 2px 0; font-size: 14px; } .sheet .sub { margin: 6px 0 8px; } .big { font-size: 40px; } }
+</style>
+<script data-goatcounter="https://ukslim.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</head>
+<body class="title">
+<canvas class="layer" id="bg"></canvas>
+<canvas class="layer" id="highway"></canvas>
+<canvas class="layer" id="front" aria-label="The highway. Tap a lane as a crab reaches its ring; tap anywhere for a shout card."></canvas>
+
+<div id="hud">
+  <div id="bar">
+    <a class="pill" href="./" aria-label="Back to The Crab" title="Back to The Crab">←</a>
+    <div class="pill" id="score" aria-label="Score"><span id="mult"></span><span id="pts">0</span></div>
+    <div class="pill" id="hype" aria-label="How into it the crowd is"><div id="fill"></div><span id="hlbl">Crowd</span><div id="progress"></div></div>
+    <button class="pill" id="pause" aria-label="Pause" title="Pause (P)"><svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zm6 0h4v14h-4z"/></svg></button>
+    <button class="pill" id="mute" aria-label="Mute" title="Mute (M)"></button>
+  </div>
+  <div id="lyric"></div>
+  <div id="combo" class="hide"><b id="comboN">0</b><small>combo</small></div>
+</div>
+<div id="fx"></div>
+<div id="count"></div>
+
+<div class="panel" id="titlePanel">
+  <div class="sheet">
+    <h1><span>Crab</span> <span>Team!</span></h1>
+    <p class="sub">The crabs are crowd-surfing. Bop them back on the beat, and answer the call.</p>
+    <ul>
+      <li>Tap a lane as its crab reaches the ring. On a keyboard: <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> (or <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd>).</li>
+      <li>Bunting? Hold on until the flag.</li>
+      <li>When the singer calls “THE CRAB!”, shout back: tap anywhere (or <kbd>Space</kbd>) for each <b>CRAB!</b> and <b>TEAM!</b> card.</li>
+      <li>Miss too many and the crowd wanders off.</li>
+    </ul>
+    <div class="row"><div class="seg" role="group" aria-label="Difficulty"><button id="dNormal" aria-pressed="true">Normal</button><button id="dHard" aria-pressed="false">Hard</button></div></div>
+    <button class="go" id="play">Play</button>
+    <p class="best" id="bestTitle"></p>
+    <p class="note timing">Taps feel early or late? Timing <button id="tMinus" aria-label="Earlier">−</button> <output id="tVal">0 ms</output> <button id="tPlus" aria-label="Later">+</button></p>
+    <p class="note">Sound on: the song is the game. Wired headphones keep the timing tightest. <a href="./">← Back to The Crab</a></p>
+  </div>
+</div>
+
+<div class="panel" id="overPanel" hidden>
+  <div class="sheet">
+    <h2 id="overTitle">That's the set!</h2>
+    <p class="sub" id="result"></p>
+    <div class="big" id="final">0</div>
+    <div class="claws" id="claws" aria-label="Rating"></div>
+    <div class="stats">
+      <div><b id="sPerfect">0</b>perfect</div><div><b id="sGood">0</b>good</div><div><b id="sOk">0</b>ok</div><div><b id="sMiss">0</b>miss</div>
+      <div><b id="sCombo">0</b>best combo</div><div><b id="sAcc">0%</b>accuracy</div><div style="grid-column: span 2"><b id="sTeam">0</b>joined the Crab Team</div>
+    </div>
+    <p class="best" id="bestOver"></p>
+    <p id="calib" hidden><span id="calibText"></span> <button class="plain" id="calibApply">Adjust timing</button></p>
+    <p style="margin: 14px 0 0"><button class="go" id="again">Play again</button></p>
+    <p class="note"><button class="plain" id="toTitle">Change difficulty</button> · <a href="./">← Back to The Crab</a></p>
+  </div>
+</div>
+
+<div class="panel" id="pausePanel" hidden>
+  <div class="sheet">
+    <h2>Paused</h2>
+    <p class="sub">The band will wait.</p>
+    <button class="go" id="resume">Carry on</button>
+    <p class="note"><button class="plain" id="restart">Start again</button> · <button class="plain" id="quit">Quit</button></p>
+  </div>
+</div>
+
+<script type="module" src="/src/rhythm/main.ts"></script>
+</body>
+</html>

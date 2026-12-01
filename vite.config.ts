@@ -98,6 +98,7 @@ export default defineConfig({
         crowd: here('crowd.html'),
         about: here('about.html'),
         'find-your-mate': here('find-your-mate.html'),
+        'crab-team': here('crab-team.html'),
       },
     },
   },

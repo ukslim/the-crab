@@ -63,6 +63,7 @@
               box-shadow: 4px 5px 0 #2a1a1440; transform: rotate(-2deg); transition: transform .18s; }
   .game:hover .go { transform: rotate(1deg) scale(1.06); }
   @media (max-width: 680px) { .game { grid-template-columns: 1fr; gap: 0; } .game .txt { padding: 0 4px; } .game h2 { margin-top: 12px; } }
+  .game + .game { margin-top: 28px; transform: rotate(-.6deg); }
 
   footer { margin: 64px auto 0; max-width: 560px; text-align: center; color: var(--muted); font-size: 15px; border-top: 1px dashed var(--line); padding-top: 20px; }
   footer a { color: var(--ink); }
@@ -91,6 +92,14 @@
     <div class="txt">
       <h2>Lost in the Crowd</h2>
       <p>Your mates keep wandering off. Find them in the crowd before the set ends, from a sunny afternoon into the night. Works on phones too.</p>
+      <span class="go">▶ Play</span>
+    </div>
+  </a>
+  <a class="cut game" href="crab-team.html">
+    <img src="thumbs/crab-team.jpg" alt="Paper crabs crowd-surf down three lanes towards the Crab Team as a TEAM! card arrives, the singer arms up on stage at golden hour." loading="lazy" />
+    <div class="txt">
+      <h2>Crab Team!</h2>
+      <p>A rhythm game for the whole song. Bop the crowd-surfing crabs on the beat and shout back when the singer calls. Keep the crowd with you to the end. Works on phones too.</p>
       <span class="go">▶ Play</span>
     </div>
   </a>
