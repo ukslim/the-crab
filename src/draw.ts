@@ -1,6 +1,6 @@
 import { beatAt, timeOfBeat, type Timeline } from './timeline';
 import { cameraAt, shotIndexAt, type ShotList } from './video/shots';
-import { drawWorld, type FrameInfo } from './video/world';
+import { drawWorldSteps, type FrameInfo } from './video/world';
 import { buildSong } from './video/song';
 import { drawClawdia, CLAWDIA_REST } from './props/clawdia';
 
@@ -8,6 +8,8 @@ export interface Renderer {
   /** Changes whenever the stop-motion frame changes; redraw only then. */
   key(t: number): string;
   render(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void;
+  /** render in slices (see drawWorldSteps), for drawing the next frame ahead a bit at a time. */
+  renderSteps(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): Generator<void>;
   /** Debug text for the overlay. */
   info(t: number): string;
   /** Audio time at which the picture fades to the end card. */
@@ -53,11 +55,15 @@ export function makeRenderer(tl: Timeline, sl: ShotList): Renderer {
       return `beat ${beatAt(tl.grid, t).toFixed(2)} · ${sec} · shot ${s.i} @${sh.at} ${sh.scene} · ${sh.note ?? ''}`;
     },
     render(ctx, w, h, t) {
+      const gen = this.renderSteps(ctx, w, h, t);
+      while (!gen.next().done) { /* all of it */ }
+    },
+    *renderSteps(ctx, w, h, t) {
       const s = step(t);
       const { scene, cam } = cameraAt(sl, song, s.i, s.gb);
       const fi: FrameInfo = { gb: s.gb, ts: s.ts, frame: Math.round(s.ts * fps * 4), pulse: Math.exp(-(((s.gb % 1) + 1) % 1) * 5) };
       ctx.save();
-      drawWorld(ctx, { cw: w, ch: h }, scene, cam, fi, song);
+      yield* drawWorldSteps(ctx, { cw: w, ch: h }, scene, cam, fi, song);
       ctx.restore();
       if (s.end > 0) drawEndCard(ctx, w, h, s.end);
     },

@@ -22,6 +22,7 @@ import { drawHighway, project, effects, Sprites, LANE_COLOURS, type NoteView } f
 import { sfx, initSfx, sfxState } from '../game/sfx';
 import { makeSongPlayer } from './audio';
 import { countEvent } from '../analytics';
+import { Governor, startCap, runSlices, SLICE_BUDGET, simulateSlowness } from '../quality';
 
 /** GoatCounter events, except from the test bot (?auto). */
 const track = (path: string, title: string) => { if (!params.has('auto')) countEvent(path, title); };
@@ -95,14 +96,20 @@ const playX = playC.getContext('2d')!, frontX = frontC.getContext('2d')!;
 const sprites = new Sprites();
 /** The view for the highway and catchers, and for the background (which may be drawn at a lower resolution). */
 let V: View, VB: View;
-/** Background resolution cap: lower on touch devices, and lowered further if slices run slow. */
-let bgDprCap = TOUCH ? 1.5 : 2;
+/**
+ * Background resolution: lower on touch devices, and lowered further if paper frames reach the
+ * screen too slowly (the governor) or single slices run slow (bgDprCap). Slice times alone miss it
+ * on iPads, where drawing is only recorded when called and rasterised later in another process.
+ */
+let bgDprCap = 2;
+// Stutter in the notes matters more than a sharp background: step down on skipped frames too.
+const gov = new Governor({ start: startCap(2), maxLongPerSec: 3, remember: 'crab-team', onChange: () => relayout() });
 
 function relayout() {
   const cw = window.innerWidth, ch = window.innerHeight;
   const dpr = Math.min(window.devicePixelRatio || 1, cw * ch > 1.4e6 ? 1.5 : 2);
   V = makeView(cw, ch, dpr);
-  VB = makeView(cw, ch, Math.min(dpr, bgDprCap));
+  VB = makeView(cw, ch, Math.min(dpr, bgDprCap, gov.cap));
   for (const c of [playC, frontC]) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
   for (const c of [bgC, backC]) { c.width = Math.round(cw * VB.dpr); c.height = Math.round(ch * VB.dpr); }
   sprites.resize(V);
@@ -618,8 +625,13 @@ const bg = {
   /** Counters for checking it from the console: window.crabTeam.bg.stats. */
   stats: { swaps: 0, syncs: 0, back: 0, late: 0, dropped: 0, lastTs: 0, gaps: [] as number[] },
 };
-/** Milliseconds of background drawing allowed per display frame. */
-const BG_BUDGET = 4;
+/**
+ * Milliseconds of background drawing allowed per display frame (SLICE_BUDGET). On WebKit each slice
+ * is made to finish drawing before it is timed (see runSlices), so the budget covers the drawing
+ * itself, not just the script. Without that, the whole paper frame went into one display frame
+ * there and the notes stuttered.
+ */
+const BG_BUDGET = SLICE_BUDGET;
 
 function swapBg() {
   bgX.setTransform(1, 0, 0, 1, 0, 0);
@@ -640,6 +652,7 @@ function updateBackground(T: number) {
     const st = sceneState(T);
     drawScene(hidden, VB, st);
     swapBg();
+    gov.paperFrame();
     bg.shownTs = st.ts; bg.shownMode = G.mode; bg.sync = false;
     frontDirty = true;
     return;
@@ -649,6 +662,8 @@ function updateBackground(T: number) {
   // A finished frame goes up when its moment arrives (late if the device couldn't keep up).
   if (bg.job?.done && bg.job.ts <= cur.ts + 1e-6) {
     swapBg();
+    simulateSlowness();
+    gov.paperFrame();
     bg.stats.swaps++;
     if (bg.job.ts < cur.ts - 1e-6) bg.stats.late++;
     bg.stats.gaps.push(Math.round((bg.job.ts - bg.shownTs) * 1000));
@@ -665,13 +680,7 @@ function updateBackground(T: number) {
     bg.job = { gen: drawSceneSteps(hidden, VB, st), ts: next.ts, mode: G.mode, done: false, worst: 0 };
   }
   const job = bg.job;
-  const t0 = performance.now();
-  while (!job.done) {
-    const s0 = performance.now();
-    if (job.gen.next().done) job.done = true;
-    job.worst = Math.max(job.worst, performance.now() - s0);
-    if (performance.now() - t0 > BG_BUDGET) break;
-  }
+  job.worst = Math.max(job.worst, runSlices(job, backX, BG_BUDGET));
 }
 
 /** If single slices keep taking too long, draw the background at a lower resolution. */
@@ -680,8 +689,9 @@ function noteSlow(worst: number) {
   if (bg.slow.length < 24) return;
   const slowOnes = bg.slow.filter(w => w > 14).length;
   bg.slow = [];
-  if (slowOnes >= 8 && bgDprCap > 1) {
-    bgDprCap = Math.max(1, bgDprCap - 0.5);
+  const cap = Math.min(bgDprCap, gov.cap);
+  if (slowOnes >= 8 && cap > 1) {
+    bgDprCap = Math.max(1, cap - 0.5);
     relayout();
   }
 }
@@ -763,6 +773,9 @@ function loop(ms: number) {
   updateHud(T);
   updateLyric(beatAt(tl.grid, T));
   render(T);
+  // Judge the frame rate only while the paper world should be moving at full speed.
+  if ((G.mode === 'title' || G.mode === 'play') && !G.paused && !document.hidden) gov.tick(p);
+  else gov.pause();
 }
 
 // ---------------------------------------------------------------- input
@@ -907,7 +920,7 @@ if (still !== null) {
 
 // For poking at from the console (like window.crab on the video page).
 (window as unknown as { crabTeam: unknown }).crabTeam = {
-  G, TUNE, charts, player, bg, get V() { return V; }, get offset() { return offset; },
+  G, TUNE, charts, player, bg, gov, get V() { return V; }, get offset() { return offset; },
   /** Jump the song (dev): notes before the new time count as hit. */
   seek(t: number) { player.play(t); for (let i = 0; i < G.chart.notes.length && G.chart.notes[i].t < t; i++) if (!G.ns[i].res) G.ns[i].res = 'perfect'; },
   /** Average ms to draw the paper world, catchers and highway at the current time. */

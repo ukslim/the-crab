@@ -36,7 +36,7 @@ export interface SongPlayer {
 const VOLUME = 0.9;
 
 /** A straight line of song time against performance time, kept close to a noisy measurement. */
-class Smooth {
+export class Smooth {
   private a = 0;
   private p = 0;
   private ok = false;

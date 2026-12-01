@@ -1,15 +1,22 @@
 // The video page: a player around the live renderer. The audio element is the clock; every frame is
-// drawn in the browser from the song time (nothing is pre-rendered).
+// drawn in the browser from the song time (nothing is pre-rendered). While it plays, each paper
+// frame is drawn ahead, a slice per display frame, into an off-page canvas and copied on when its
+// moment comes, aimed at the moment it will be ready (see quality.ts), so frames land on the beat.
 
 import { beatAt, beatLength, type Timeline } from './timeline';
 import { makeRenderer } from './draw';
 import { trackProgress } from './analytics';
 import type { ShotList } from './video/shots';
+import { Smooth } from './rhythm/audio';
+import { Governor, startCap, runSlices, DrawAhead, simulateSlowness } from './quality';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const player = $('player');
 const canvas = $<HTMLCanvasElement>('stage');
 const ctx = canvas.getContext('2d')!;
+/** Off-page canvas where the next paper frame is drawn. */
+const back = document.createElement('canvas');
+const backX = back.getContext('2d')!;
 const big = $<HTMLButtonElement>('big');
 const pp = $<HTMLButtonElement>('pp');
 const muteBtn = $<HTMLButtonElement>('mute');
@@ -58,13 +65,15 @@ const sectionAt = (t: number) => {
 };
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
-// ---- canvas size follows the 16:9 player box
-let lastKey = '';
+// ---- canvas size follows the 16:9 player box, at a resolution the device manages
+/** Draw the current frame straight onto the page (after a resize, a seek or a mode switch). */
+let dirty = true;
+const gov = new Governor({ start: startCap(Math.min(window.devicePixelRatio || 1, 2)), remember: 'video', onChange: () => resize() });
 function resize() {
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(player.clientWidth * dpr);
-  canvas.height = Math.round(player.clientHeight * dpr);
-  lastKey = '';
+  const dpr = Math.min(window.devicePixelRatio || 1, gov.cap);
+  back.width = canvas.width = Math.round(player.clientWidth * dpr);
+  back.height = canvas.height = Math.round(player.clientHeight * dpr);
+  dirty = true;
 }
 new ResizeObserver(resize).observe(player);
 resize();
@@ -73,8 +82,21 @@ resize();
 let started = false;
 /** Set while in the silent tail after the audio: the tail time, and when it was last resumed (or null if paused). */
 let tail: { t: number; since: number | null } | null = null;
+/**
+ * The song position, smoothed: a straight line through performance time, nudged towards the audio
+ * element's currentTime whenever it changes. (On iPhones and iPads currentTime only moves a few
+ * times a second, and the picture stepped with it.)
+ */
+const songClock = new Smooth();
+let lastCurrentTime = -1;
+function tickSongClock() {
+  const a = audio.currentTime;
+  if (audio.paused || tail) { songClock.reset(); lastCurrentTime = -1; return; }
+  if (a !== lastCurrentTime) { lastCurrentTime = a; songClock.feed(performance.now() / 1000, a, 0.2, 0.08); }
+}
+audio.addEventListener('seeking', () => { songClock.reset(); lastCurrentTime = -1; dirty = true; });
 const now = () => {
-  if (!tail) return audio.currentTime;
+  if (!tail) return audio.paused || !songClock.valid ? audio.currentTime : Math.max(0, Math.min(audioEnd(), songClock.at(performance.now() / 1000)));
   const t = tail.t + (tail.since === null ? 0 : (performance.now() - tail.since) / 1000);
   return Math.min(t, total());
 };
@@ -120,6 +142,7 @@ function seek(t: number) {
     audio.pause();
     tail = { t, since: wasPaused ? null : performance.now() };
   }
+  dirty = true;
   if (started && !atEnd()) big.hidden = true; // hide "Again" after seeking back
 }
 
@@ -178,8 +201,6 @@ audio.addEventListener('play', showControls);
 // ---- debug overlay (D) and marks (B, C): tools for checking timing
 const marks: number[] = [];
 const params = new URLSearchParams(location.search);
-/** ?slowdown=ms adds busy work to every live frame, to test the "struggling" nudge on a fast machine. */
-const slowdown = +(params.get('slowdown') ?? 0);
 
 // ---- Live / YouTube switch
 const YT_ID = 'xD7kA0Fjwpg';
@@ -211,7 +232,7 @@ function setMode(m: Mode, opts: { autoplay?: boolean; remember?: boolean } = {})
   } else {
     ytBox.innerHTML = ''; // stops the YouTube player
     ytBox.hidden = true;
-    lastKey = '';
+    dirty = true;
     showControls();
   }
 }
@@ -249,6 +270,8 @@ function watchPerf(drew: boolean, t: number) {
   const gap = wall - lastRaf;
   lastRaf = wall;
   if (mode !== 'live' || isPaused() || tail || document.hidden || nudgeDismissed || !nudge.hidden) return;
+  // Lower the resolution first; only offer YouTube once that can't help any more.
+  if (!gov.atFloor) { resetPerf(); return; }
   if (gap > 1000) { resetPerf(500); return; } // e.g. the tab was in the background
   if (wall < perf.from) return;
   if (!perf.wall0) { perf.wall0 = wall; perf.song0 = t; perf.drawn = 0; return; }
@@ -261,23 +284,84 @@ function watchPerf(drew: boolean, t: number) {
   if (perf.slowWindows >= 2) { nudge.hidden = false; perf.slowWindows = 0; }
 }
 
-// ---- frame loop: redraw only when the stepped paper frame changes
+// ---- paper frames: drawn straight on when paused, drawn ahead while playing
+/** Milliseconds of drawing per display frame: generous, as nothing else on the page needs smooth motion. */
+const BUDGET = 12;
+let shownKey = '';
+let job: null | { gen: Generator<void>; done: boolean; key: string; at: number; started: number } = null;
+/** Aim each frame a little early: a music video should land on the beat. */
+const ahead = new DrawAhead(-0.03);
+/** For checking from the console (window.crab.paperStats): frames put up, drawn straight on, and how late (s). */
+const paperStats = { swaps: 0, direct: 0, lateSum: 0, lateMax: 0 };
+/** When the paper frame showing at time t began (to within a few ms). */
+function frameStart(t: number) {
+  const k = renderer.key(t);
+  let u = t;
+  while (u > t - 0.5 && renderer.key(u - 1 / 240) === k) u -= 1 / 240;
+  return u;
+}
+/** When the paper frame after the one showing at time t begins. */
+function frameAfter(t: number) {
+  const k = renderer.key(t);
+  for (let u = t + 1 / 240; u < t + 0.5; u += 1 / 240) if (renderer.key(u) !== k) return u;
+  return t + 0.5;
+}
+/** Puts the right paper frame on screen for time t; true if a new one went up. */
+function paper(t: number): boolean {
+  if (dirty || isPaused()) {
+    const key = renderer.key(t);
+    if (!dirty && key === shownKey) return false;
+    dirty = false;
+    job = null;
+    ahead.reset();
+    renderer.render(ctx, canvas.width, canvas.height, t);
+    shownKey = key;
+    paperStats.direct++;
+    return true;
+  }
+  let drew = false;
+  if (job?.done && t >= job.at - 1e-4) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(back, 0, 0);
+    ctx.restore();
+    shownKey = job.key;
+    paperStats.swaps++; paperStats.lateSum += t - job.at; paperStats.lateMax = Math.max(paperStats.lateMax, t - job.at);
+    job = null;
+    drew = true;
+    simulateSlowness();
+    gov.paperFrame();
+  }
+  if (!job) {
+    // Aim at the frame that will be due when this one is ready (and never the one already up).
+    let target = t + ahead.lead;
+    if (renderer.key(target) === shownKey) target = frameAfter(t);
+    const key = renderer.key(target);
+    if (key !== shownKey) job = { gen: renderer.renderSteps(backX, back.width, back.height, target), done: false, key, at: frameStart(target), started: performance.now() / 1000 };
+  }
+  if (job && !job.done) {
+    try { runSlices(job, backX, BUDGET); }
+    catch (e) { job = null; throw e; } // never put a half-drawn frame on screen
+    if (job.done) ahead.done(performance.now() / 1000 - job.started);
+  }
+  return drew;
+}
+
+// ---- frame loop
 let uiKey = '', iconKey = '';
 let shownAgain = false;
 function frame() {
+  tickSongClock();
   if (tail && tail.since !== null && atEnd()) tail = { t: total(), since: null };
   const t = now();
   if (started && atEnd() && isPaused()) { if (!shownAgain) { shownAgain = true; showAgain(); } }
   else shownAgain = false;
-  if (mode === 'youtube') { requestAnimationFrame(frame); return; }
-  const key = renderer.key(t);
-  const drew = key !== lastKey;
-  if (drew) {
-    renderer.render(ctx, canvas.width, canvas.height, t);
-    if (slowdown) { const until = performance.now() + slowdown; while (performance.now() < until) { /* simulate a slow device */ } }
-    lastKey = key;
-  }
+  if (mode === 'youtube') { gov.pause(); requestAnimationFrame(frame); return; }
+  const drew = paper(t);
   watchPerf(drew, t);
+  if (!isPaused() && !document.hidden) gov.tick(performance.now() / 1000);
+  else gov.pause();
   const d = duration();
   trackProgress('live', t, d);
   const f = Math.min(1, t / d);
@@ -342,4 +426,4 @@ const startMode = params.get('mode') ?? localStorage.getItem('crab-mode');
 if (startMode === 'youtube') setMode('youtube', { remember: params.get('mode') === null });
 showControls();
 // Expose for debugging / screenshots.
-(window as unknown as { crab: unknown }).crab = { audio, renderer, canvas };
+(window as unknown as { crab: unknown }).crab = { audio, renderer, canvas, gov, ahead, paperStats };

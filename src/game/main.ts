@@ -7,10 +7,12 @@
 // turns to night as the rounds go by. The singer is on the big screen, lip-syncing to the song.
 //
 // Everything is drawn in CSS pixels on one canvas (scaled for the device), stepped at 12 fps
-// like the video, and only redrawn when the stepped frame changes. Fan positions are stored as
+// like the video. Each paper frame is drawn ahead, a slice per display frame (see quality.ts), into
+// off-page copies of the crowd, card and screen canvases, and copied on when its moment comes, so
+// taps, the HUD and its animations never wait for the drawing. Fan positions are stored as
 // fractions of the crowd area, so a resize just re-lays them out.
 
-import { drawBackdrop, drawForeground, type SceneView } from '../scenery';
+import { drawBackdropSteps, drawForeground, type SceneView } from '../scenery';
 import { drawSinger, danceMove, paperPose, eyesWithBlink, POSES, type SingerPose, type Lighting, type DanceMove, hash01 } from '../singer';
 import { drawFan, fanMove, jitterFan, type FanLook, type FanMove, type FanPose } from '../crowd/fan';
 import { drawClawdia, CLAWDIA_REST, type ClawdiaPose } from '../props/clawdia';
@@ -20,6 +22,8 @@ import { buildVocals, vocalAt } from '../video/vocals';
 import { countEvent } from '../analytics';
 import { mateLook, lookalike, strangerLook, stewardLook } from './looks';
 import { sfx, initSfx, sfxState } from './sfx';
+import { Governor, startCap, runSlices, runAll, SLICE_BUDGET, DrawAhead, simulateSlowness, type Slices } from '../quality';
+import { Smooth } from '../rhythm/audio';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -84,6 +88,12 @@ const singerX = singerC.getContext('2d')!;
 const fx = $('fx');
 const layer = document.createElement('canvas');
 const layerX = layer.getContext('2d')!;
+/** Off-page copies of the three canvases, where the next paper frame is drawn. */
+const offPage = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d')! }; };
+const backMain = offPage(), backCard = offPage(), backSinger = offPage();
+interface Targets { main: CanvasRenderingContext2D; card: CanvasRenderingContext2D; singer: CanvasRenderingContext2D }
+const ON_PAGE: Targets = { main: ctx, card: mateX, singer: singerX };
+const OFF_PAGE: Targets = { main: backMain.x, card: backCard.x, singer: backSinger.x };
 
 // ---------------------------------------------------------------- layout
 
@@ -107,7 +117,7 @@ function sizeCanvas(c: HTMLCanvasElement, dpr: number) {
 
 function computeLayout(): Layout {
   const cw = window.innerWidth, ch = window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio || 1, cw * ch > 1.4e6 ? 1.5 : 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, cw * ch > 1.4e6 ? 1.5 : 2, gov.cap);
   const side = cw > ch * 1.3 && ch < 560;
   document.body.classList.toggle('side', side);
   const cards = $('cards').getBoundingClientRect();
@@ -125,7 +135,7 @@ function computeLayout(): Layout {
   const K = Math.max(cw / 1920, ch / 1080, (ch - y0 + 40) / 400);
   const view: SceneView = { scale: K * dpr, tx: (cw / 2 + 960 * K) * dpr, ty: (ch - 1080 * K) * dpr, outW: Math.round(cw * dpr), outH: Math.round(ch * dpr), flip: true };
   canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
-  layer.width = canvas.width; layer.height = canvas.height;
+  layer.width = backMain.c.width = canvas.width; layer.height = backMain.c.height = canvas.height;
   return { cw, ch, dpr, x0, x1, y0, sB, sF, yB, yF, rows, view };
 }
 
@@ -239,12 +249,33 @@ const energy = () => G.mode === 'title' ? 0.4 : Math.min(1, 0.25 + 0.055 * level
 
 // ---------------------------------------------------------------- beat and poses
 
+/**
+ * The song position, smoothed: a straight line through performance time, nudged towards the
+ * audio element's currentTime whenever it changes. On iPads and iPhones currentTime only moves a
+ * few times a second, and the crowd stepped with it.
+ */
+const songClock = new Smooth();
+let lastCurrentTime = -1;
+function tickSongClock(now: number) {
+  const a = audio.currentTime;
+  if (audio.paused || a <= 0) { songClock.reset(); lastCurrentTime = -1; return; }
+  if (a !== lastCurrentTime) { lastCurrentTime = a; songClock.feed(now, a, 0.2, 0.08); }
+}
+
+/** A moment on the music clock: the paper frame (step) and its beat, and the unstepped time `tau`. */
+interface Music { gb: number; frame: number; t: number; live: boolean; tau: number }
+
+/** The music at paper frame `step` (song time while the song plays, else game-clock time). */
+function musicOfStep(step: number, live: boolean, tau = step / FPS): Music {
+  const ts = step / FPS;
+  return { gb: live ? beatAt(tl.grid, ts) : ts * 2.2, frame: step, t: ts, live, tau };
+}
+
 /** The music clock: audio time while the song plays, else a steady 132 bpm from the game clock. */
-function musicTime(): { gb: number; frame: number; t: number; live: boolean } {
+function musicTime(): Music {
   const live = !audio.paused && audio.currentTime > 0;
-  const t = live ? audio.currentTime : G.clock;
-  const ts = Math.floor(t * FPS) / FPS;
-  return { gb: live ? beatAt(tl.grid, ts) : ts * 2.2, frame: Math.floor(t * FPS), t: ts, live };
+  const tau = !live ? G.clock : songClock.valid ? Math.max(0, songClock.at(performance.now() / 1000)) : audio.currentTime;
+  return musicOfStep(Math.floor(tau * FPS), live, tau);
 }
 
 const CALM: FanMove[] = ['sway', 'bounce', 'clap', 'sway', 'hips', 'bounce'];
@@ -365,23 +396,34 @@ function droneState(): { x: number; y: number; s: number; pose: DronePose; lock:
 
 // ---------------------------------------------------------------- drawing the crowd
 
-/** One row of small figures drawn without per-piece shadows, then stamped with a single paper shadow. */
-function drawRow(fans: GFan[], gb: number, frame: number, light: Lighting, crowdShout: boolean) {
+/**
+ * One row of small figures drawn without per-piece shadows, then stamped with a single paper shadow.
+ * Only the strip of screen the row can reach (a flag held up to the feet) is cleared and stamped:
+ * full-screen copies with a blurred shadow, one per row, were most of the cost on iPads.
+ */
+function drawRow(ctx: CanvasRenderingContext2D, fans: GFan[], gb: number, frame: number, light: Lighting, crowdShout: boolean) {
   if (!fans.length) return;
   const { dpr } = L;
-  layerX.setTransform(1, 0, 0, 1, 0, 0);
-  layerX.clearRect(0, 0, layer.width, layer.height);
-  layerX.setTransform(dpr, 0, 0, dpr, 0, 0);
-  let any = false, s = 1;
+  const drawn: { f: GFan; pose: FanPose; look: FanLook; b: Box }[] = [];
+  let top = Infinity, bottom = -Infinity;
   for (const f of fans) {
     const { pose, look } = fanPose(f, gb, frame, crowdShout);
     const b = fanBox(f, pose);
     if (!b) continue;
-    drawFan(layerX, b.x, b.y, b.s, look, pose, { light, facing: 'front', seed: f.seed, shadow: false, night: 1 - dayness() });
-    any = true; s = b.s;
+    drawn.push({ f, pose, look, b });
+    top = Math.min(top, b.y - 520 * b.sy);
+    bottom = Math.max(bottom, b.y + 20 * b.s);
   }
-  if (!any) return;
-  const px = dpr * s;
+  if (!drawn.length) return;
+  const y0 = clamp(Math.floor(top * dpr), 0, layer.height), y1 = clamp(Math.ceil(bottom * dpr), 0, layer.height);
+  if (y1 <= y0) return;
+  layerX.setTransform(1, 0, 0, 1, 0, 0);
+  layerX.clearRect(0, y0, layer.width, y1 - y0);
+  layerX.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const { f, pose, look, b } of drawn) {
+    drawFan(layerX, b.x, b.y, b.s, look, pose, { light, facing: 'front', seed: f.seed, shadow: false, night: 1 - dayness() });
+  }
+  const px = dpr * drawn[drawn.length - 1].b.s;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const day = dayness();
@@ -389,33 +431,41 @@ function drawRow(fans: GFan[], gb: number, frame: number, light: Lighting, crowd
   ctx.shadowBlur = Math.max(1, 4 * px);
   ctx.shadowOffsetX = 1.8 * px;
   ctx.shadowOffsetY = 2.8 * px;
-  ctx.drawImage(layer, 0, 0);
+  ctx.drawImage(layer, 0, y0, layer.width, y1 - y0, 0, y0, layer.width, y1 - y0);
   ctx.restore();
 }
 
-function render() {
-  const { gb, frame, live } = musicTime();
+/**
+ * Draws one paper frame of the crowd (and, in a game, the card and the big screen) for music moment
+ * `m`, in slices: a layer of the backdrop, a row of the crowd, then the lights and marks, the card
+ * and the screen. G.clock must read the frame's moment while each slice runs.
+ */
+function* renderSteps(T: Targets, m: Music): Slices {
+  const ctx = T.main;
+  const { gb, frame, live } = m;
   const voc = live ? vocalAt(vocals, gb) : null;
   const sp = {
     dayness: dayness(), energy: energy(), beatPulse: Math.exp(-frac(gb) * 5), time: G.clock, beat: gb, fps: 4, seed: 7,
     view: L.view, layers: { stage: false },
   };
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawBackdrop(ctx, 1920, 1080, sp);
+  yield* drawBackdropSteps(ctx, 1920, 1080, sp);
+  yield;
   const light = crowdLight(gb);
   const claw = clawState(gb);
   const { dpr } = L;
   const rows = G.round.rows;
-  rows.forEach((row, k) => {
+  for (let k = 0; k < rows.length; k++) {
     // Clawdia is held up from behind this row (her poles disappear behind the people in it).
     if (claw && k === Math.round(claw.rowT * (rows.length - 1))) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawClawdia(ctx, claw.x, claw.y, claw.s, claw.pose, light, frame);
     }
-    drawRow(row, gb, frame, light, !!voc?.crowd);
-  });
+    drawRow(ctx, rows[k], gb, frame, light, !!voc?.crowd);
+    yield;
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawCrowdLights(gb);
+  drawCrowdLights(ctx, gb);
   drawForeground(ctx, 1920, 1080, sp);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -436,24 +486,32 @@ function render() {
     }
   }
   if (d) { drawDroneBeam(ctx, d.x, d.y, d.s, d.pose); drawDrone(ctx, d.x, d.y, d.s, d.pose, undefined, frame); }
-  // Wrong-tap crosses.
-  G.wrongMarks = G.wrongMarks.filter(m => G.clock - m.at < 0.6);
-  for (const m of G.wrongMarks) {
-    const k = 14 + 6 * (G.clock - m.at);
+  // Wrong-tap crosses (old ones are dropped in the loop).
+  for (const w of G.wrongMarks) {
+    const age = G.clock - w.at;
+    if (age < 0 || age >= 0.6) continue;
+    const k = 14 + 6 * age;
     ctx.strokeStyle = '#e8452a'; ctx.lineWidth = 6; ctx.lineCap = 'round';
     ctx.shadowColor = '#0009'; ctx.shadowBlur = 3; ctx.shadowOffsetY = 2;
-    ctx.beginPath(); ctx.moveTo(m.x - k, m.y - k); ctx.lineTo(m.x + k, m.y + k); ctx.moveTo(m.x + k, m.y - k); ctx.lineTo(m.x - k, m.y + k); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(w.x - k, w.y - k); ctx.lineTo(w.x + k, w.y + k); ctx.moveTo(w.x + k, w.y - k); ctx.lineTo(w.x - k, w.y + k); ctx.stroke();
     ctx.shadowColor = 'transparent';
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (G.mode !== 'title') {
+    yield;
+    renderCard(T.card, gb, frame);
+    yield T.card;
+    renderSinger(T.singer, gb, m.t, live);
+    yield T.singer;
+  }
 }
 
 /** At night, stage light from behind the camera sweeps across the crowd (as in the video's reverse angle). */
-function drawCrowdLights(gb: number) {
+function drawCrowdLights(ctx: CanvasRenderingContext2D, gb: number) {
   const night = 1 - dayness(), e = energy();
   const a = night * (0.25 + 0.75 * e);
   if (a < 0.03) return;
-  const cw = canvas.width, ch = canvas.height;
+  const cw = ctx.canvas.width, ch = ctx.canvas.height;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const n = 3 + Math.round(4 * e);
@@ -493,9 +551,8 @@ function drawPortrait(c: CanvasRenderingContext2D, x: number, y: number, w: numb
   c.restore();
 }
 
-function renderCard(gb: number, frame: number) {
+function renderCard(c: CanvasRenderingContext2D, gb: number, frame: number) {
   const { w, h } = mateSize, { dpr } = L;
-  const c = mateX;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const g = c.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#bfe3f5'); g.addColorStop(0.7, '#e9f3e3'); g.addColorStop(1, '#9fd08a');
@@ -507,9 +564,8 @@ function renderCard(gb: number, frame: number) {
 
 const SINGER_MOVES: DanceMove[] = ['bounce', 'sway', 'clap', 'pump', 'wave', 'bounce', 'point', 'sway'];
 
-function renderSinger(gb: number, t: number, live: boolean) {
+function renderSinger(c: CanvasRenderingContext2D, gb: number, t: number, live: boolean) {
   const { w, h } = singerSize, { dpr } = L;
-  const c = singerX;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const g = c.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#2b1747'); g.addColorStop(1, '#0f1c3a');
@@ -532,7 +588,8 @@ function renderSinger(gb: number, t: number, live: boolean) {
   else if (react === 'crab') p = { ...POSES.armsUp, mouth: 'ah' };
   else if (react === 'shrug') p = { ...POSES.shrug };
   else if (G.mode === 'over') p = danceMove('wave', gb);
-  else p = danceMove(SINGER_MOVES[Math.floor(gb / 8) % SINGER_MOVES.length], gb);
+  // (gb is negative before the first downbeat, at the start of the song.)
+  else p = danceMove(SINGER_MOVES[((Math.floor(gb / 8) % SINGER_MOVES.length) + SINGER_MOVES.length) % SINGER_MOVES.length], gb);
   const voc = live ? vocalAt(vocals, gb) : null;
   if (voc?.mouth && react !== 'shrug') p = { ...p, mouth: voc.mouth };
   else if (!react && (p.mouth === 'ah' || p.mouth === 'ee')) p = { ...p, mouth: 'smile' };
@@ -749,7 +806,7 @@ function setPaused(p: boolean) {
 // ---------------------------------------------------------------- the loop
 
 let lastReal = performance.now() / 1000;
-let lastFrame = -1;
+/** Redraw the current frame at once (after a resize). */
 let dirty = true;
 
 function update(dt: number) {
@@ -783,15 +840,79 @@ function loop(ms: number) {
   const dt = Math.min(0.1, Math.max(0, now - lastReal));
   lastReal = now;
   if (!G.paused) G.clock += dt;
+  tickSongClock(now);
   update(G.paused ? 0 : dt);
   updateHud();
-  const { gb, frame, t, live } = musicTime();
-  const step = G.paused ? lastFrame : live ? frame : Math.floor(G.clock * FPS);
-  if (step !== lastFrame || dirty) {
-    lastFrame = step; dirty = false;
-    render();
-    if (G.mode !== 'title') { renderCard(gb, frame); renderSinger(gb, t, live); }
+  G.wrongMarks = G.wrongMarks.filter(w => G.clock - w.at < 0.6);
+  if (G.paused) { if (dirty) drawNow(musicTime()); }
+  else paper(now);
+  if (G.paused || document.hidden) gov.pause();
+  else gov.tick(now);
+}
+
+// ---------------------------------------------------------------- paper frames, drawn ahead
+
+/** The paper frame on screen, and the one being drawn off-page (for frame `step` of the music). */
+let shown = { step: -1, live: false };
+let job: null | {
+  gen: Slices; done: boolean; step: number; live: boolean;
+  /** The game clock at the frame's moment (set while its slices run). */
+  clock: number;
+  round: Round; sig: string; started: number;
+} = null;
+const ahead = new DrawAhead();
+
+/** What a player should see at once: a frame being drawn is dropped when this changes. */
+const sig = () => `${G.mode}|${G.round.foundAt}|${G.wrongMarks.at(-1)?.at ?? 0}|${G.claw?.hitAt ?? 0}|${G.singer.until}|${G.cheerUntil}`;
+
+/** Draws the frame for `m` straight onto the page (after a resize or a jump in time). */
+function drawNow(m: Music) {
+  dirty = false;
+  job = null;
+  runAll(renderSteps(ON_PAGE, m));
+  shown = { step: m.frame, live: m.live };
+  gov.paperFrame();
+}
+
+function copyOn(dst: CanvasRenderingContext2D, src: HTMLCanvasElement) {
+  dst.save();
+  dst.setTransform(1, 0, 0, 1, 0, 0);
+  dst.globalAlpha = 1;
+  dst.globalCompositeOperation = 'copy';
+  dst.drawImage(src, 0, 0);
+  dst.restore();
+}
+
+function paper(now: number) {
+  const m = musicTime();
+  // A resize, the song starting or stopping, or time going back (the song loops): draw now.
+  if (dirty || m.live !== shown.live || m.frame < shown.step - 1) { drawNow(m); return; }
+  if (job && (job.round !== G.round || job.sig !== sig() || job.live !== m.live)) job = null;
+  // A finished frame goes on when its moment comes (late, if the device couldn't keep up).
+  if (job?.done && m.frame >= job.step) {
+    copyOn(ctx, backMain.c);
+    if (G.mode !== 'title') { copyOn(mateX, backCard.c); copyOn(singerX, backSinger.c); }
+    shown = { step: job.step, live: job.live };
+    job = null;
+    simulateSlowness();
+    gov.paperFrame();
   }
+  if (!job) {
+    // Aim at the frame that will be due when this one is ready.
+    const step = Math.max(shown.step + 1, Math.ceil((m.tau + ahead.lead) * FPS + 1e-6));
+    job = {
+      gen: renderSteps(OFF_PAGE, musicOfStep(step, m.live)), done: false, step, live: m.live,
+      clock: G.clock + (step / FPS - m.tau), round: G.round, sig: sig(), started: now,
+    };
+  }
+  if (job.done) return;
+  const clock = G.clock;
+  G.clock = job.clock;
+  try { runSlices(job, backMain.x, SLICE_BUDGET); }
+  catch (e) { job = null; throw e; } // never put a half-drawn frame on screen
+  finally { G.clock = clock; }
+  if (!job) return;
+  if (job.done) ahead.done(performance.now() / 1000 - job.started);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -799,10 +920,17 @@ function loop(ms: number) {
 /** Analytics paths, e.g. /the-crab/find-your-mate/start (as the video's are /the-crab/video/...). */
 const base = location.pathname.replace(/\.html$/, '');
 
+/** Drawing resolution: lower on touch devices, and lowered further if frames reach the screen too slowly. */
+const gov = new Governor({ start: startCap(2), remember: 'find-your-mate', onChange: () => relayout() });
+
 function relayout() {
   L = computeLayout();
   mateSize = sizeCanvas(mateC, L.dpr);
   singerSize = sizeCanvas(singerC, L.dpr);
+  backCard.c.width = mateC.width; backCard.c.height = mateC.height;
+  backSinger.c.width = singerC.width; backSinger.c.height = singerC.height;
+  job = null;
+  ahead.reset();
   dirty = true;
 }
 
@@ -827,7 +955,7 @@ $('bestTitle').textContent = best > 0 ? `Your best: ${best.toLocaleString()}` : 
 relayout();
 // For poking at from the console (like window.crab on the video page).
 (window as unknown as { crabGame: unknown }).crabGame = {
-  G, get L() { return L; }, audio, TUNE,
+  G, get L() { return L; }, audio, TUNE, gov, ahead,
   /** Where the mate's head is on screen right now. */
   mateHead() { const { gb, frame } = musicTime(); const b = fanBox(G.round.mate, fanPose(G.round.mate, gb, frame, false).pose); return b && headOf(b); },
   tap: onTap,
@@ -836,7 +964,7 @@ relayout();
   /** Average ms to draw a frame (crowd, card and screen; the scenery redraws every third frame as in play). */
   bench(n = 24) {
     const t0 = performance.now();
-    for (let k = 0; k < n; k++) { G.clock += 1 / FPS; const m = musicTime(); render(); renderCard(m.gb, m.frame); renderSinger(m.gb, m.t, m.live); }
+    for (let k = 0; k < n; k++) { G.clock += 1 / FPS; drawNow(musicTime()); }
     return (performance.now() - t0) / n;
   },
 };

@@ -16,7 +16,7 @@ import { ALL_LAYERS, DEFAULT_FPS, type LayerFlags, type SceneParams } from './ty
 import { scenePalette } from './palette';
 import { layout } from './layout';
 import { css, clamp01 } from './color';
-import { type RC } from './paper';
+import { type RC, glowStats } from './paper';
 import { mulberry32 } from './rng';
 import { drawSky, drawClouds } from './layers/sky';
 import { drawHillsFar, drawHillsMid } from './layers/hills';
@@ -75,17 +75,19 @@ function geom(ctx: Ctx, w: number, h: number, p: SceneParams): Geom {
   return { pw, ph, sx: ps, sy: ps, tx: 0, ty: 0, ps, tag: `${pw}x${ph}` };
 }
 
-function begin(s: Surf, pw: number, ph: number, g: Geom) {
+function begin(s: Surf, pw: number, ph: number, g: Geom, clear = true) {
   fit(s, pw, ph);
   s.x.setTransform(1, 0, 0, 1, 0, 0);
   s.x.globalAlpha = 1;
   s.x.globalCompositeOperation = 'source-over';
-  s.x.clearRect(0, 0, pw, ph);
+  if (clear) s.x.clearRect(0, 0, pw, ph);
   s.x.setTransform(g.sx, 0, 0, g.sy, g.tx, g.ty);
 }
 
 const scratch = surf();
 const glowSurf = surf();
+/** Whether glowSurf may hold anything (it is only cleared, and only stamped, when a layer drew glows). */
+let glowDirty = true;
 
 let grainPattern: CanvasPattern | null = null;
 let grainOwner: Ctx | null = null;
@@ -122,11 +124,17 @@ function applyGrain(s: Surf) {
 function composite(dst: Surf, rc: RC, fn: (rc: RC) => void, g: Geom, shadow = true, withGrain = false) {
   const pw = dst.c.width, ph = dst.c.height, ps = g.ps;
   begin(scratch, pw, ph, g);
-  begin(glowSurf, pw, ph, g);
+  // Full-screen clears and copies are what slow devices struggle with, so skip the glow pass for
+  // layers that drew no glows.
+  const resized = glowSurf.c.width !== pw || glowSurf.c.height !== ph;
+  begin(glowSurf, pw, ph, g, glowDirty && !resized);
+  const glows0 = glowStats.n;
   const prev = rc.ctx;
   rc.ctx = scratch.x;
   rc.gctx = glowSurf.x;
   fn(rc);
+  const glowed = glowStats.n !== glows0;
+  glowDirty = glowed;
   rc.ctx = prev;
   rc.gctx = undefined;
   if (withGrain) applyGrain(scratch);
@@ -141,8 +149,10 @@ function composite(dst: Surf, rc: RC, fn: (rc: RC) => void, g: Geom, shadow = tr
   }
   d.drawImage(scratch.c, 0, 0);
   d.shadowColor = 'transparent';
-  d.globalCompositeOperation = 'lighter';
-  d.drawImage(glowSurf.c, 0, 0);
+  if (glowed) {
+    d.globalCompositeOperation = 'lighter';
+    d.drawImage(glowSurf.c, 0, 0);
+  }
   d.restore();
 }
 
@@ -182,25 +192,42 @@ const solidSlot = slot();
 
 /** Everything behind the crowd: sky, clouds, hills, field, festival site, sky searchlights and the stage. */
 export function drawBackdrop(ctx: Ctx, w: number, h: number, p: SceneParams) {
+  for (const _ of drawBackdropSteps(ctx, w, h, p)) { /* all of it */ }
+}
+
+/**
+ * drawBackdrop in slices: when the cached backdrop is due a redraw, it yields between layers (each
+ * a full-screen composite with a soft shadow), so a caller drawing ahead can spread them over
+ * several display frames. On WebKit a frame waits for all the canvas work queued in it, and the
+ * whole rebuild in one frame was a visible hitch. If the caller abandons it part-way, the slot is
+ * left marked stale and is rebuilt next time.
+ */
+export function* drawBackdropSteps(ctx: Ctx, w: number, h: number, p: SceneParams): Generator<void> {
   const rc = makeRC(ctx, w, h, p);
   const s = backdropSlot;
   const g = geom(ctx, w, h, p);
   if (stale(s, g, p, rc)) {
+    const key = s.key;
+    s.key = '';
     const f = flagsOf(p);
     const b = s.surf;
     begin(b, b.c.width, b.c.height, g);
     rc.ctx = b.x;
     if (f.sky) drawSky(rc);
     else { b.x.fillStyle = '#3a3d48'; b.x.fillRect(0, 0, w, h); }
-    if (f.clouds) composite(b, rc, drawClouds, g);
+    if (f.clouds) { composite(b, rc, drawClouds, g); yield; }
     if (f.hills) {
-      composite(b, rc, drawHillsFar, g);
-      composite(b, rc, drawHillsMid, g);
+      composite(b, rc, drawHillsFar, g); yield;
+      composite(b, rc, drawHillsMid, g); yield;
     }
+    // composite() leaves rc.ctx as it found it, but the yields above let other drawing run.
+    rc.ctx = b.x;
+    b.x.setTransform(g.sx, 0, 0, g.sy, g.tx, g.ty);
     if (f.lights) drawSkyBeams(rc);
-    if (f.site) composite(b, rc, drawSite, g);
+    if (f.site) { composite(b, rc, drawSite, g); yield; }
     if (f.stage) composite(b, rc, drawStage, g);
     if (f.grain) applyGrain(b);
+    s.key = key;
   }
   blit(ctx, s.surf, w, h, 'source-over', !!p.view);
 }
