@@ -23,6 +23,7 @@ import { sfx, initSfx, sfxState } from '../game/sfx';
 import { makeSongPlayer } from './audio';
 import { countEvent } from '../analytics';
 import { Governor, startCap, runSlices, SLICE_BUDGET, simulateSlowness } from '../quality';
+import { paperSurface } from '../gl/surface';
 
 /** GoatCounter events, except from the test bot (?auto). */
 const track = (path: string, title: string) => { if (!params.has('auto')) countEvent(path, title); };
@@ -88,9 +89,8 @@ let offset = (store.get('timing-ms') !== null ? +(store.get('timing-ms') ?? 0) |
 
 /** The visible background, and the off-page canvas the next paper frame is drawn into. */
 const bgC = $<HTMLCanvasElement>('bg');
-const bgX = bgC.getContext('2d')!;
-const backC = document.createElement('canvas');
-const backX = backC.getContext('2d')!;
+/** The paper world: drawn with WebGL where it can (see gl/surface.ts), off screen first. */
+const surface = paperSurface(bgC);
 const playC = $<HTMLCanvasElement>('highway'), frontC = $<HTMLCanvasElement>('front');
 const playX = playC.getContext('2d')!, frontX = frontC.getContext('2d')!;
 const sprites = new Sprites();
@@ -111,7 +111,7 @@ function relayout() {
   V = makeView(cw, ch, dpr);
   VB = makeView(cw, ch, Math.min(dpr, bgDprCap, gov.cap));
   for (const c of [playC, frontC]) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
-  for (const c of [bgC, backC]) { c.width = Math.round(cw * VB.dpr); c.height = Math.round(ch * VB.dpr); }
+  surface.resize(Math.round(cw * VB.dpr), Math.round(ch * VB.dpr));
   sprites.resize(V);
   // The combo counter sits beside the highway (never over the notes).
   const at = project(V, -1.5, ch < 480 ? 0.2 : 0.5);
@@ -633,24 +633,18 @@ const bg = {
  */
 const BG_BUDGET = SLICE_BUDGET;
 
-function swapBg() {
-  bgX.setTransform(1, 0, 0, 1, 0, 0);
-  bgX.globalAlpha = 1;
-  bgX.globalCompositeOperation = 'copy';
-  bgX.drawImage(backC, 0, 0);
-  bgX.globalCompositeOperation = 'source-over';
-}
+function swapBg() { surface.present(); }
 
 function updateBackground(T: number) {
   const cur = paperStep(T);
-  const hidden = backX;
   // Time went backwards (the title demo loops), the mode changed, or a resize: draw now.
   if (bg.sync || cur.ts < bg.shownTs - 1e-6 || (bg.shownMode !== G.mode && !bg.job)) {
     bg.stats.syncs++;
     if (!bg.sync && cur.ts < bg.shownTs - 1e-6) bg.stats.back++;
     bg.job = null;
     const st = sceneState(T);
-    drawScene(hidden, VB, st);
+    drawScene(surface.begin(), VB, st);
+    surface.end();
     swapBg();
     gov.paperFrame();
     bg.shownTs = st.ts; bg.shownMode = G.mode; bg.sync = false;
@@ -677,10 +671,12 @@ function updateBackground(T: number) {
     // Start on the next paper frame after the one now due.
     const next = paperStep(Math.max(cur.ts, bg.shownTs) + 1 / FPS + 1e-4);
     const st = sceneState(T, next.ts);
-    bg.job = { gen: drawSceneSteps(hidden, VB, st), ts: next.ts, mode: G.mode, done: false, worst: 0 };
+    bg.job = { gen: drawSceneSteps(surface.begin(), VB, st), ts: next.ts, mode: G.mode, done: false, worst: 0 };
   }
   const job = bg.job;
-  job.worst = Math.max(job.worst, runSlices(job, backX, BG_BUDGET));
+  if (job.done) return;
+  job.worst = Math.max(job.worst, runSlices(job, surface.flush, BG_BUDGET, surface.afterSlice));
+  if (job.done) surface.end();
 }
 
 /** If single slices keep taking too long, draw the background at a lower resolution. */
@@ -920,7 +916,7 @@ if (still !== null) {
 
 // For poking at from the console (like window.crab on the video page).
 (window as unknown as { crabTeam: unknown }).crabTeam = {
-  G, TUNE, charts, player, bg, gov, get V() { return V; }, get offset() { return offset; },
+  G, TUNE, charts, player, bg, gov, surface, get V() { return V; }, get offset() { return offset; },
   /** Jump the song (dev): notes before the new time count as hit. */
   seek(t: number) { player.play(t); for (let i = 0; i < G.chart.notes.length && G.chart.notes[i].t < t; i++) if (!G.ns[i].res) G.ns[i].res = 'perfect'; },
   /** Average ms to draw the paper world, catchers and highway at the current time. */

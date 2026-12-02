@@ -99,16 +99,20 @@ export function drawLightsAdd(rc: RC) {
         if (oi === 1) ang += 0.25;
         if (oi === 2) ang -= 0.25;
         const lc = oi === 0 ? col : LIGHT_COLOURS[(Math.floor(rc.beat / 8) + oi * 2) % LIGHT_COLOURS.length];
-        const ex = ox + Math.cos(ang) * len, ey = oy + Math.sin(ang) * len;
+        // Along a rotated frame (the same line): drawn with WebGL, each beam is one cached piece.
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.rotate(ang);
         ctx.strokeStyle = css(lc, a * 0.12);
         ctx.lineWidth = 8 * S;
         ctx.beginPath();
-        ctx.moveTo(ox, oy);
-        ctx.lineTo(ex, ey);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(len, 0);
         ctx.stroke();
         ctx.strokeStyle = css(mix(lc, [255, 255, 255], 0.3), a * 0.6);
         ctx.lineWidth = 2 * S;
         ctx.stroke();
+        ctx.restore();
       }
       glow(rc, ox, oy, 40 * S, col, a);
     });

@@ -3,6 +3,7 @@ import type { Palette } from './palette';
 import type { Layout } from './layout';
 import { rnd, mulberry32 } from './rng';
 import { css, type RGB } from './color';
+import { staticCanvas } from '../gl/renderer';
 
 export type Pt = [number, number];
 type Ctx = CanvasRenderingContext2D;
@@ -113,6 +114,25 @@ export function geom(rc: RC, key: string, build: () => Path2D): Path2D {
 
 // ---------- drawing ----------
 
+/** True when drawing into a WebGL recording context (see gl/recorder.ts). */
+const isGL = (c: Ctx) => !!(c as unknown as Record<symbol, unknown>)[Symbol.for('crab.glRecorder')];
+/** True when the scenery is being drawn with WebGL. */
+export const glMode = (rc: RC) => isGL(rc.ctx);
+
+/**
+ * Time for an animated shape (a fluttering flag). With WebGL a shape that changes is a new piece to
+ * draw, so there it loops through n shapes over one `period` of the motion instead; elsewhere it
+ * is the stepped time.
+ */
+export function shapeTime(rc: RC, period: number, n = 8): number {
+  return isGL(rc.ctx) ? ((rc.frame % n) / n) * period : rc.t;
+}
+
+/** The frame number for a shape's hand-cut wobble seed, looping with shapeTime under WebGL. */
+export function shapeFrame(rc: RC, n = 8): number {
+  return isGL(rc.ctx) ? rc.frame % n : rc.frame;
+}
+
 const ZERO: [number, number, number] = [0, 0, 0];
 
 /** Per-piece stop-motion jitter for the current frame: [dx, dy, rotation]. */
@@ -180,6 +200,7 @@ function sprite(c: RGB): HTMLCanvasElement {
     g.addColorStop(1, css(c, 0));
     x.fillStyle = g;
     x.fillRect(0, 0, 64, 64);
+    staticCanvas(s);
     sprites.set(key, s);
   }
   return s;

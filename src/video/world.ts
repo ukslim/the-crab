@@ -7,6 +7,7 @@
 // World units are a fixed 1920 x 1080 frame; the camera zooms into it.
 // Everything is a pure function of the stepped beat `gb` and time `ts`.
 
+import { isGL, type GLRecorder } from '../gl/recorder';
 import { drawBackdropSteps, drawDiscoBallLayer, drawForeground, drawLightsOverlay, stageSpot, crowdArea, layout, type SceneView } from '../scenery';
 import {
   drawSinger, danceMove, paperPose, eyesWithBlink, offsetPose, lerpPose, POSES,
@@ -439,7 +440,11 @@ class Rows {
   private bottom = -Infinity;
   /** Rows stamped so far (a caller drawing in slices can stop after each). */
   flushes = 0;
+  /** With WebGL a row is a GPU shadow group: the same one soft shadow, without the batch canvas. */
+  private gl: boolean;
   constructor(private ctx: CanvasRenderingContext2D, private vp: Viewport, private K: number, private m: DOMMatrix, private day: number) {
+    this.gl = isGL(ctx);
+    if (this.gl) return;
     if (batch.c.width !== vp.cw || batch.c.height !== vp.ch) { batch.c.width = vp.cw; batch.c.height = vp.ch; }
     batch.x.setTransform(1, 0, 0, 1, 0, 0);
     batch.x.clearRect(0, 0, vp.cw, vp.ch);
@@ -447,6 +452,14 @@ class Rows {
   /** Context to draw a small figure at feet-y `y` into (starts a new row when y moves on). */
   small(y: number, s: number): CanvasRenderingContext2D {
     if (this.open && Math.abs(y - this.rowY) > 24) this.flush();
+    if (this.gl) {
+      if (!this.open) {
+        const px = this.K * s, a = 0.3 + 0.25 * (1 - this.day);
+        (this.ctx as GLRecorder & CanvasRenderingContext2D).beginShadowGroup(this.day > 0.5 ? `rgba(70,40,20,${a})` : `rgba(5,5,25,${a})`, Math.max(1, 4 * px), 1.6 * px, 2.6 * px);
+        this.open = true; this.rowY = y; this.rowS = s;
+      }
+      return this.ctx;
+    }
     if (!this.open) {
       batch.x.setTransform(this.m);
       this.open = true; this.rowY = y; this.rowS = s;
@@ -458,6 +471,12 @@ class Rows {
   }
   flush() {
     if (!this.open) return;
+    if (this.gl) {
+      (this.ctx as GLRecorder & CanvasRenderingContext2D).endShadowGroup();
+      this.open = false;
+      this.flushes++;
+      return;
+    }
     const { m } = this;
     const y0 = Math.max(0, Math.floor(m.d * this.top + m.f) - 2), y1 = Math.min(this.vp.ch, Math.ceil(m.d * this.bottom + m.f) + 2);
     if (y1 > y0) {
@@ -525,7 +544,6 @@ export function* drawWorldSteps(ctx: CanvasRenderingContext2D, vp: Viewport, sce
   const vis = (x: number, y: number, r: number) =>
     x + r > cx - vp.cw / (2 * K) && x - r < cx + vp.cw / (2 * K) && y + r * 0.2 > cy - vp.ch / (2 * K) && y - r * 1.2 < cy + vp.ch / (2 * K);
   const rows = new Rows(ctx, vp, K, ctx.getTransform(), st.day);
-  const isSmall = (s: number) => s * K < 1.6;
   const crowdLight = lighting(st, scene === 'crowd' ? 0.55 : 0.3);
   const scanned = scannedNow(st);
   const claw = clawdiaAt(scene, st);
@@ -537,6 +555,7 @@ export function* drawWorldSteps(ctx: CanvasRenderingContext2D, vp: Viewport, sce
   /** Stop for this slice after each finished row. */
   let flushes = 0;
   const rowDone = () => rows.flushes !== flushes && (flushes = rows.flushes, true);
+  const isSmall = (s: number) => s * K < 1.6;
 
   if (scene === 'stage') {
     // The disco ball hangs in front of the canopy but behind the giant crab.
@@ -632,14 +651,19 @@ function drawCrowdLights(ctx: CanvasRenderingContext2D, vp: Viewport, st: St) {
     const ox = cw * (i + 0.5) / n, oy = ch * 1.05;
     const ang = -Math.PI / 2 + sweep;
     const L = ch * 1.3, wdt = 0.13;
-    const g = ctx.createLinearGradient(ox, oy, ox + Math.cos(ang) * L, oy + Math.sin(ang) * L);
+    // Along a rotated frame (the same wedge): drawn with WebGL, each beam is one cached piece.
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(ang);
+    const g = ctx.createLinearGradient(0, 0, L, 0);
     g.addColorStop(0, hexA(col, 0.32 * a));
     g.addColorStop(1, hexA(col, 0));
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(ox, oy);
-    ctx.lineTo(ox + Math.cos(ang - wdt) * L, oy + Math.sin(ang - wdt) * L);
-    ctx.lineTo(ox + Math.cos(ang + wdt) * L, oy + Math.sin(ang + wdt) * L);
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(-wdt) * L, Math.sin(-wdt) * L);
+    ctx.lineTo(Math.cos(wdt) * L, Math.sin(wdt) * L);
     ctx.closePath(); ctx.fill();
+    ctx.restore();
   }
   // A wash that pulses on the beat.
   ctx.fillStyle = hexA(st.barColor, 0.08 * a * (0.5 + Math.exp(-((st.gb % 1) + 1) % 1 * 4)));

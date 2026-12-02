@@ -17,6 +17,8 @@ import { scenePalette } from './palette';
 import { layout } from './layout';
 import { css, clamp01 } from './color';
 import { type RC, glowStats } from './paper';
+import { bumpCanvas, staticCanvas } from '../gl/renderer';
+import { isGL } from '../gl/recorder';
 import { mulberry32 } from './rng';
 import { drawSky, drawClouds } from './layers/sky';
 import { drawHillsFar, drawHillsMid } from './layers/hills';
@@ -38,7 +40,8 @@ export function makeRC(ctx: Ctx, w: number, h: number, p: SceneParams): RC {
   const fps = p.fps ?? DEFAULT_FPS;
   const frame = Math.floor(p.time * fps + 1e-6);
   const t = frame / fps;
-  const dayness = clamp01(p.dayness);
+  // With WebGL every colour change redraws the pieces it touches, so day turns to night in 32 steps.
+  const dayness = isGL(ctx) ? Math.round(clamp01(p.dayness) * 32) / 32 : clamp01(p.dayness);
   const pal = scenePalette(dayness);
   const L = layout(w, h);
   const beat = Math.max(0, p.beat ?? (t * 125) / 60); // negative beats (pre-roll) would break colour indexing
@@ -91,8 +94,10 @@ let glowDirty = true;
 
 let grainPattern: CanvasPattern | null = null;
 let grainOwner: Ctx | null = null;
-function grain(x: Ctx): CanvasPattern {
-  if (!grainPattern || grainOwner !== x) {
+let grainCanvas: HTMLCanvasElement | null = null;
+/** The paper grain tile (180 px square, seeded). */
+function grainTile(): HTMLCanvasElement {
+  if (!grainCanvas) {
     const n = document.createElement('canvas');
     n.width = n.height = 180;
     const nx = n.getContext('2d')!;
@@ -105,10 +110,82 @@ function grain(x: Ctx): CanvasPattern {
       img.data[i + 3] = Math.round(Math.abs(v - 0.5) * 2 * (r() < 0.15 ? 34 : 13));
     }
     nx.putImageData(img, 0, 0);
-    grainPattern = x.createPattern(n, 'repeat')!;
+    staticCanvas(n);
+    grainCanvas = n;
+  }
+  return grainCanvas;
+}
+function grain(x: Ctx): CanvasPattern {
+  if (!grainPattern || grainOwner !== x) {
+    grainPattern = x.createPattern(grainTile(), 'repeat')!;
     grainOwner = x;
   }
   return grainPattern;
+}
+
+// ---------- WebGL: layers drawn straight into the frame ----------
+// With a WebGL recording context the scenery isn't cached in canvases: every piece goes straight
+// into the frame (the recorder caches pieces itself, and the GPU places them), each layer casts
+// one soft shadow as a group, and glows are added after their layer, as the compositor does.
+
+function setWorld(ctx: Ctx, g: Geom) { ctx.setTransform(g.sx, 0, 0, g.sy, g.tx, g.ty); }
+
+interface GlowCall { img: CanvasImageSource; x: number; y: number; w: number; h: number; a: number }
+/** Stands in for the glow surface: remembers the glows (world coordinates) to add afterwards. */
+function glowCatcher(calls: GlowCall[]): Ctx {
+  const c = {
+    globalAlpha: 1, globalCompositeOperation: 'lighter',
+    drawImage(img: CanvasImageSource, x: number, y: number, w: number, h: number) { calls.push({ img, x, y, w, h, a: c.globalAlpha }); },
+  };
+  return c as unknown as Ctx;
+}
+function addGlows(ctx: Ctx, g: Geom, calls: GlowCall[], alpha = 1) {
+  if (!calls.length) return;
+  ctx.save();
+  setWorld(ctx, g);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const k of calls) { ctx.globalAlpha = Math.min(1, k.a * alpha); ctx.drawImage(k.img, k.x, k.y, k.w, k.h); }
+  ctx.restore();
+}
+
+type GLCtx = Ctx & { beginShadowGroup(css: string, blur: number, x: number, y: number): void; endShadowGroup(): void };
+
+function compositeGL(ctx: Ctx, rc: RC, fn: (rc: RC) => void, g: Geom, shadow = true) {
+  const calls: GlowCall[] = [];
+  rc.ctx = ctx;
+  rc.gctx = glowCatcher(calls);
+  const ps = g.ps;
+  if (shadow) (ctx as GLCtx).beginShadowGroup(css(rc.pal.shadow, rc.pal.shadowAlpha), rc.pal.shadowBlur * rc.S * ps, 4 * rc.S * ps, 7 * rc.S * ps);
+  ctx.save();
+  setWorld(ctx, g);
+  fn(rc);
+  ctx.restore();
+  if (shadow) (ctx as GLCtx).endShadowGroup();
+  rc.gctx = undefined;
+  addGlows(ctx, g, calls);
+}
+
+function* backdropGL(ctx: Ctx, rc: RC, g: Geom, p: SceneParams): Generator<void> {
+  const f = flagsOf(p);
+  ctx.save();
+  setWorld(ctx, g);
+  rc.ctx = ctx;
+  if (f.sky) drawSky(rc);
+  else { ctx.fillStyle = '#3a3d48'; ctx.fillRect(0, 0, rc.w, rc.h); }
+  ctx.restore();
+  if (f.clouds) { compositeGL(ctx, rc, drawClouds, g); yield; }
+  if (f.hills) { compositeGL(ctx, rc, drawHillsFar, g); compositeGL(ctx, rc, drawHillsMid, g); yield; }
+  if (f.lights) { ctx.save(); setWorld(ctx, g); rc.ctx = ctx; drawSkyBeams(rc); ctx.restore(); }
+  if (f.site) { compositeGL(ctx, rc, drawSite, g); yield; }
+  if (f.stage) compositeGL(ctx, rc, drawStage, g);
+  if (f.grain) {
+    // Over the whole backdrop, which is opaque (so the same as the compositor's source-atop).
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = ctx.createPattern(grainTile(), 'repeat')!;
+    ctx.fillRect(0, 0, g.pw, g.ph);
+    ctx.restore();
+  }
 }
 
 function applyGrain(s: Surf) {
@@ -180,6 +257,8 @@ function stale(s: Slot, g: Geom, p: SceneParams, rc: RC): boolean {
   if (need) {
     fit(s.surf, pw, ph);
     s.key = key; s.frame = rc.frame; s.params = params;
+    // Drawn into a WebGL frame as a texture: re-upload it.
+    bumpCanvas(s.surf.c);
   }
   s.time = p.time;
   return need;
@@ -206,6 +285,7 @@ export function* drawBackdropSteps(ctx: Ctx, w: number, h: number, p: SceneParam
   const rc = makeRC(ctx, w, h, p);
   const s = backdropSlot;
   const g = geom(ctx, w, h, p);
+  if (isGL(ctx)) { yield* backdropGL(ctx, rc, g, p); return; }
   if (stale(s, g, p, rc)) {
     const key = s.key;
     s.key = '';
@@ -239,6 +319,15 @@ export function drawForeground(ctx: Ctx, w: number, h: number, p: SceneParams) {
   const rc = makeRC(ctx, w, h, p);
   const s = foregroundSlot;
   const g = geom(ctx, w, h, p);
+  if (isGL(ctx)) {
+    // (No grain on the foreground with WebGL: the compositor lays it only over the foreground's pieces.)
+    compositeGL(ctx, rc, drawFg, g, true);
+    ctx.save();
+    if (p.view) { ctx.setTransform(1, 0, 0, 1, 0, 0); drawVignette({ ...rc, ctx, w: g.pw, h: g.ph }); }
+    else { setWorld(ctx, g); drawVignette({ ...rc, ctx }); }
+    ctx.restore();
+    return;
+  }
   if (stale(s, g, p, rc)) {
     const b = s.surf;
     begin(b, b.c.width, b.c.height, g);
@@ -264,6 +353,7 @@ export function drawDiscoBallLayer(ctx: Ctx, w: number, h: number, p: SceneParam
   if (!flagsOf(p).lights) return;
   const rc = makeRC(ctx, w, h, p);
   const g = geom(ctx, w, h, p);
+  if (isGL(ctx)) { ctx.save(); setWorld(ctx, g); rc.ctx = ctx; drawDiscoBall(rc); ctx.restore(); return; }
   if (stale(solidSlot, g, p, rc)) {
     const b = solidSlot.surf;
     begin(b, b.c.width, b.c.height, g);
@@ -280,6 +370,20 @@ export function drawLightsOverlay(ctx: Ctx, w: number, h: number, p: SceneParams
   if (opts.ball !== false) drawDiscoBallLayer(ctx, w, h, p);
   const rc = makeRC(ctx, w, h, p);
   const g = geom(ctx, w, h, p);
+  if (isGL(ctx)) {
+    // Additive light adds up the same drawn straight in; glows take the overlay's alpha too.
+    const calls: GlowCall[] = [];
+    ctx.save();
+    setWorld(ctx, g);
+    ctx.globalAlpha = p.lightsAlpha ?? 1;
+    rc.ctx = ctx;
+    rc.gctx = glowCatcher(calls);
+    drawLightsAdd(rc);
+    rc.gctx = undefined;
+    ctx.restore();
+    addGlows(ctx, g, calls, p.lightsAlpha ?? 1);
+    return;
+  }
   if (stale(addSlot, g, p, rc)) {
     const b = addSlot.surf;
     begin(b, b.c.width, b.c.height, g);

@@ -6,6 +6,8 @@
 // - Lighting: one function that relights a palette colour for day/night/stage.
 // - Paper pieces: drop shadow settings and the brass split pin drawn at joints.
 
+import { recorderOf, TAG } from '../gl/light';
+
 /** Default puppet frame rate. */
 export const PAPER_FPS = 10;
 
@@ -81,6 +83,17 @@ export function paperSample<T extends object>(
 
 // ---------------------------------------------------------------- lighting
 
+/** A colour that gives off its own light (a screen, a glow stick): never relit, by day or night. */
+export function emissive(ctx: CanvasRenderingContext2D, css: string): string {
+  return recorderOf(ctx) ? `${css}${TAG}E` : css;
+}
+
+/** The per-channel multiply (0..~1.5) that `light` applies to a colour (lightRgb is linear in it). */
+export function lightMultiplier(light?: Lighting): RGB {
+  const w = lightRgb([255, 255, 255], light);
+  return [w[0] / 255, w[1] / 255, w[2] / 255];
+}
+
 export type RGB = [number, number, number];
 
 /**
@@ -134,9 +147,22 @@ export function lightRgb(c: RGB, light?: Lighting): RGB {
   return out;
 }
 
-/** Returns a memoised hex -> css colour function for this lighting. */
-export function makeLight(light?: Lighting): (hex: string) => string {
+/**
+ * Returns a memoised hex -> css colour function for this lighting. Pass the context being drawn
+ * into: on a WebGL recording context the colours come back unlit, tagged with the lighting, and
+ * the GPU relights them (see gl/light.ts).
+ */
+export function makeLight(light?: Lighting, ctx?: CanvasRenderingContext2D): (hex: string) => string {
   const cache = new Map<string, string>();
+  const rec = ctx ? recorderOf(ctx) : null;
+  if (rec) {
+    const id = rec.lightId(light);
+    return hex => {
+      let v = cache.get(hex);
+      if (!v) { v = `${rgbToCss(hexToRgb(hex))}${TAG}${id}`; cache.set(hex, v); }
+      return v;
+    };
+  }
   return hex => {
     let v = cache.get(hex);
     if (!v) {

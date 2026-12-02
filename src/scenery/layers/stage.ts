@@ -1,4 +1,4 @@
-import { type RC, type Pt, cut, cutCircle, cutRect, geom, group, fillS, glow, ellipsePts, wobblePts, toPath } from '../paper';
+import { type RC, type Pt, cut, cutCircle, cutRect, geom, group, fillS, glow, ellipsePts, wobblePts, toPath, shapeTime, shapeFrame } from '../paper';
 import { css, mix, mul, type RGB } from '../color';
 import { shade, BASE, FLAG_COLOURS, LIGHT_COLOURS } from '../palette';
 
@@ -157,8 +157,8 @@ export function drawStage(rc: RC) {
   }, 0.4, 0.1);
   [0.3, 0.5, 0.7].forEach((f, i) => {
     const x = left + (right - left) * f, y = arch(f) - (f === 0.5 ? 64 : 48) * S;
-    const flutter = Math.sin(rc.t * 3 + i) * 4 * S;
-    const flag = cut([[x + 2 * S, y], [x + 46 * S, y + 9 * S + flutter], [x + 2 * S, y + 20 * S]], 1350 + i + (rc.frame % 2), 0.6 * S, 1e9);
+    const flutter = Math.sin(shapeTime(rc, (2 * Math.PI) / 3) * 3 + i) * 4 * S;
+    const flag = cut([[x + 2 * S, y], [x + 46 * S, y + 9 * S + flutter], [x + 2 * S, y + 20 * S]], 1350 + i + (shapeFrame(rc) % 2), 0.6 * S, 1e9);
     group(rc, 1350 + i, 0, 0, () => fillS(rc, flag, shade(pal, FLAG_COLOURS[i * 2]), 0.5), 0.6);
   });
 
