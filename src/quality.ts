@@ -70,7 +70,7 @@ export type Slices = Generator<CanvasRenderingContext2D | void>;
  * can be made to finish before it is timed. On WebKit a slice is only started if the last one would
  * still fit (at least one runs per frame). Returns the worst slice time (ms); sets `job.done` at the end.
  */
-export function runSlices(job: { gen: Slices; done: boolean }, flush: CanvasRenderingContext2D, budget: number): number {
+export function runSlices(job: { gen: Slices; done: boolean }, flush: CanvasRenderingContext2D | null, budget: number, afterSlice?: () => void): number {
   const t0 = performance.now();
   let last = 0, worst = 0, n = 0;
   while (!job.done) {
@@ -78,7 +78,10 @@ export function runSlices(job: { gen: Slices; done: boolean }, flush: CanvasRend
     const s0 = performance.now();
     const r = job.gen.next();
     if (r.done) job.done = true;
-    if (DEFERRED_CANVAS) (r.value || flush).getImageData(0, 0, 1, 1);
+    // (With WebGL: draw the slice's new pieces into the atlas now, inside the budget.)
+    afterSlice?.();
+    const f = r.value || flush;
+    if (DEFERRED_CANVAS && f) f.getImageData(0, 0, 1, 1);
     last = performance.now() - s0;
     worst = Math.max(worst, last);
   }
@@ -152,8 +155,11 @@ export class Governor {
   private paper = 0;
   private display = 0;
   private lastDisplay = -1;
-  /** Windows to ignore after a change (the resize and first redraws are slow). */
-  private settle = 1;
+  /**
+   * Windows to ignore: the first two (with WebGL the first seconds fill the atlas, and are slow
+   * only once), and one after each change (the resize and first redraws are slow).
+   */
+  private settle = 2;
   readonly stats = { paperFps: 0, displayFps: 0, longPerSec: 0, steps: [] as string[] };
   private hud: HTMLElement | null = null;
 

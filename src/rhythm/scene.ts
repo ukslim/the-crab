@@ -7,6 +7,7 @@
 // Everything here is drawn on the stepped 12 fps paper frame. The notes go on their own canvas
 // on top, at full frame rate (highway.ts), and the three catchers on a third canvas above that.
 
+import { isGL, type GLRecorder } from '../gl/recorder';
 import { drawBackdropSteps, drawDiscoBallLayer, drawForeground, drawLightsOverlay, layout, crowdArea, type SceneView } from '../scenery';
 import { drawSinger, danceMove, POSES, hash01, type Lighting, type SingerPose } from '../singer';
 import { makeFan, fanMove, lerpFan, jitterFan, drawFan, FAN_HEIGHT, type FanLook, type FanMove, type FanPose } from '../crowd/fan';
@@ -162,16 +163,31 @@ function drawRow(ctx: CanvasRenderingContext2D, V: View, fans: Fan[], st: SceneS
   const m = 40 / V.K;
   const vis = fans.filter(f => f.x > V.wx0 - m - 60 * f.s && f.x < V.wx1 + m + 60 * f.s);
   if (!vis.length) return;
-  if (layer.width !== ctx.canvas.width || layer.height !== ctx.canvas.height) { layer.width = ctx.canvas.width; layer.height = ctx.canvas.height; }
   const k = V.K * V.dpr;
-  // Only the strip of screen this row can reach (raised arms to feet), so the shadow pass is small.
-  const y0 = Math.max(0, Math.floor((Math.min(...vis.map(f => f.y - 400 * f.s)) * V.K + V.oy) * V.dpr));
+  const night = 1 - cast.day;
+  if (isGL(ctx)) {
+    // With WebGL the row's one soft shadow is a shadow group on the GPU (the same look).
+    const px = k * vis[0].s;
+    const g = ctx as GLRecorder & CanvasRenderingContext2D;
+    g.beginShadowGroup(cast.day > 0.5 ? 'rgba(70,40,20,0.35)' : 'rgba(5,5,25,0.5)', Math.max(1, 4 * px), 1.8 * px, 2.8 * px);
+    ctx.save();
+    ctx.setTransform(k, 0, 0, k, V.ox * V.dpr, V.oy * V.dpr);
+    for (const f of vis) {
+      const { pose, look } = fanPose(f, st, cast);
+      drawFan(ctx, f.x, f.y, f.s, look, pose, { light, facing: 'back', seed: f.seed, shadow: false, night, screen: cast.day < 0.5 ? '#dff4ff' : undefined });
+    }
+    ctx.restore();
+    g.endShadowGroup();
+    return;
+  }
+  if (layer.width !== ctx.canvas.width || layer.height !== ctx.canvas.height) { layer.width = ctx.canvas.width; layer.height = ctx.canvas.height; }
+  // Only the strip of screen this row can reach (a flag held up, to the feet), so the shadow pass is small.
+  const y0 = Math.max(0, Math.floor((Math.min(...vis.map(f => f.y - 560 * f.s)) * V.K + V.oy) * V.dpr));
   const y1 = Math.min(layer.height, Math.ceil((Math.max(...vis.map(f => f.y + 12 * f.s)) * V.K + V.oy) * V.dpr));
   if (y1 <= y0) return;
   layerX.setTransform(1, 0, 0, 1, 0, 0);
   layerX.clearRect(0, y0, layer.width, y1 - y0);
   layerX.setTransform(k, 0, 0, k, V.ox * V.dpr, V.oy * V.dpr);
-  const night = 1 - cast.day;
   for (const f of vis) {
     const { pose, look } = fanPose(f, st, cast);
     drawFan(layerX, f.x, f.y, f.s, look, pose, { light, facing: 'back', seed: f.seed, shadow: false, night, screen: cast.day < 0.5 ? '#dff4ff' : undefined });

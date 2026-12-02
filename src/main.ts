@@ -9,14 +9,13 @@ import { trackProgress } from './analytics';
 import type { ShotList } from './video/shots';
 import { Smooth } from './rhythm/audio';
 import { Governor, startCap, runSlices, DrawAhead, simulateSlowness } from './quality';
+import { paperSurface } from './gl/surface';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const player = $('player');
 const canvas = $<HTMLCanvasElement>('stage');
-const ctx = canvas.getContext('2d')!;
-/** Off-page canvas where the next paper frame is drawn. */
-const back = document.createElement('canvas');
-const backX = back.getContext('2d')!;
+/** Where the paper frames are drawn: with WebGL if it can, off screen first. */
+const surface = paperSurface(canvas);
 const big = $<HTMLButtonElement>('big');
 const pp = $<HTMLButtonElement>('pp');
 const muteBtn = $<HTMLButtonElement>('mute');
@@ -71,8 +70,7 @@ let dirty = true;
 const gov = new Governor({ start: startCap(Math.min(window.devicePixelRatio || 1, 2)), remember: 'video', onChange: () => resize() });
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, gov.cap);
-  back.width = canvas.width = Math.round(player.clientWidth * dpr);
-  back.height = canvas.height = Math.round(player.clientHeight * dpr);
+  surface.resize(Math.round(player.clientWidth * dpr), Math.round(player.clientHeight * dpr));
   dirty = true;
 }
 new ResizeObserver(resize).observe(player);
@@ -306,26 +304,52 @@ function frameAfter(t: number) {
   for (let u = t + 1 / 240; u < t + 0.5; u += 1 / 240) if (renderer.key(u) !== k) return u;
   return t + 0.5;
 }
+/**
+ * Warming up: with WebGL, the display frame's spare budget records frames to come (up to two
+ * seconds ahead), only so their new pieces (after a cut, as a camera pushes in) are already in the
+ * atlas when their moment comes. The video is the same every time, so nothing is wasted.
+ */
+let warmJob: null | { gen: Generator<void>; done: boolean } = null;
+let warmT = 0;
+function warmUp(t: number, spent: number) {
+  const w = surface.warm;
+  if (!w || (job && !job.done)) return;
+  let left = BUDGET - spent;
+  while (left > 2) {
+    if (!warmJob) {
+      // The next frame after the last one warmed (or after the frame being drawn, if that is later).
+      warmT = frameAfter(Math.max(warmT, job ? job.at : t));
+      if (warmT > t + 2 || warmT >= renderer.length) return;
+      warmJob = { gen: renderer.renderSteps(w.begin(), canvas.width, canvas.height, warmT), done: false };
+    }
+    const s0 = performance.now();
+    runSlices(warmJob, null, left, surface.afterSlice);
+    left -= performance.now() - s0;
+    if (warmJob.done) { w.end(); warmJob = null; }
+  }
+}
+
 /** Puts the right paper frame on screen for time t; true if a new one went up. */
 function paper(t: number): boolean {
+  const t0 = performance.now();
   if (dirty || isPaused()) {
     const key = renderer.key(t);
     if (!dirty && key === shownKey) return false;
     dirty = false;
     job = null;
+    warmJob = null;
+    warmT = t;
     ahead.reset();
-    renderer.render(ctx, canvas.width, canvas.height, t);
+    renderer.render(surface.begin(), canvas.width, canvas.height, t);
+    surface.end();
+    surface.present();
     shownKey = key;
     paperStats.direct++;
     return true;
   }
   let drew = false;
   if (job?.done && t >= job.at - 1e-4) {
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = 'copy';
-    ctx.drawImage(back, 0, 0);
-    ctx.restore();
+    surface.present();
     shownKey = job.key;
     paperStats.swaps++; paperStats.lateSum += t - job.at; paperStats.lateMax = Math.max(paperStats.lateMax, t - job.at);
     job = null;
@@ -338,20 +362,25 @@ function paper(t: number): boolean {
     let target = t + ahead.lead;
     if (renderer.key(target) === shownKey) target = frameAfter(t);
     const key = renderer.key(target);
-    if (key !== shownKey) job = { gen: renderer.renderSteps(backX, back.width, back.height, target), done: false, key, at: frameStart(target), started: performance.now() / 1000 };
+    if (key !== shownKey) {
+      // (A warm-up in progress is dropped: the recorder starts afresh for the real frame.)
+      warmJob = null;
+      job = { gen: renderer.renderSteps(surface.begin(), canvas.width, canvas.height, target), done: false, key, at: frameStart(target), started: performance.now() / 1000 };
+    }
   }
   if (job && !job.done) {
-    try { runSlices(job, backX, BUDGET); }
+    try { runSlices(job, surface.flush, BUDGET, surface.afterSlice); }
     catch (e) { job = null; throw e; } // never put a half-drawn frame on screen
-    if (job.done) ahead.done(performance.now() / 1000 - job.started);
+    if (job.done) { surface.end(); ahead.done(performance.now() / 1000 - job.started); }
   }
+  warmUp(t, performance.now() - t0);
   return drew;
 }
 
 // ---- frame loop
 let uiKey = '', iconKey = '';
 let shownAgain = false;
-function frame() {
+function frame(ms: number) {
   tickSongClock();
   if (tail && tail.since !== null && atEnd()) tail = { t: total(), since: null };
   const t = now();
@@ -360,7 +389,8 @@ function frame() {
   if (mode === 'youtube') { gov.pause(); requestAnimationFrame(frame); return; }
   const drew = paper(t);
   watchPerf(drew, t);
-  if (!isPaused() && !document.hidden) gov.tick(performance.now() / 1000);
+  // (The frame's own timestamp: the time after drawing would count uneven drawing as dropped frames.)
+  if (!isPaused() && !document.hidden) gov.tick(ms / 1000);
   else gov.pause();
   const d = duration();
   trackProgress('live', t, d);
@@ -426,4 +456,4 @@ const startMode = params.get('mode') ?? localStorage.getItem('crab-mode');
 if (startMode === 'youtube') setMode('youtube', { remember: params.get('mode') === null });
 showControls();
 // Expose for debugging / screenshots.
-(window as unknown as { crab: unknown }).crab = { audio, renderer, canvas, gov, ahead, paperStats };
+(window as unknown as { crab: unknown }).crab = { audio, renderer, canvas, gov, ahead, paperStats, surface };

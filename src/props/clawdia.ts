@@ -30,7 +30,7 @@ const PAINTS = {
 const NEWS = '#eee4cc';
 
 export function drawClawdia(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, pose: ClawdiaPose, light?: Lighting, frame = 0) {
-  const lit = makeLight(light);
+  const lit = makeLight(light, ctx);
   const [RED, RED_D, RED_L] = PAINTS[pose.paint ?? 'red'];
   ctx.save();
   ctx.translate(x, y);
@@ -177,10 +177,14 @@ export function drawClawdia(ctx: CanvasRenderingContext2D, x: number, y: number,
     noShadow(ctx);
     ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1.5; ctx.stroke();
     const jx = (hash01(frame, s, 7) - 0.5) * 3, jy = (hash01(frame, s, 8) - 0.5) * 3;
+    // (Where the pupils look is a translation: with WebGL they are the same pieces wherever they look.)
+    ctx.save();
+    ctx.translate(pose.lookX * 8 + jx, pose.lookY * 8 + jy);
     ctx.fillStyle = '#151515';
-    ctx.beginPath(); ctx.arc(ex + pose.lookX * 8 + jx, ey + pose.lookY * 8 + 3 + jy, 8.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex, ey + 3, 8.5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(ex + pose.lookX * 8 + jx - 3, ey + pose.lookY * 8 + jy, 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex - 3, ey, 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
   ctx.restore();
 }

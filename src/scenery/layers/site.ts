@@ -1,4 +1,4 @@
-import { type RC, type Pt, cut, cutCircle, cutRect, geom, group, fillS, glow, sagPts, strip, ellipsePts } from '../paper';
+import { type RC, type Pt, cut, cutCircle, cutRect, geom, group, fillS, glow, sagPts, strip, ellipsePts, shapeTime, shapeFrame } from '../paper';
 import { css, mix, mul, type RGB } from '../color';
 import { rnd } from '../rng';
 import { shade, shadeLit, BASE, FLAG_COLOURS, LIGHT_COLOURS } from '../palette';
@@ -40,7 +40,8 @@ export function drawSite(rc: RC) {
 function featherFlag(rc: RC, x: number, gy: number, hgt: number, col: RGB, id: number) {
   const { S, pal } = rc;
   const pole = geom(rc, `fp${id}`, () => cutRect(-2.5 * S, -hgt, 5 * S, hgt, id, S * 0.4));
-  const flutter = Math.sin(rc.t * 3.1 + id) * 0.5 + 0.5;
+  const t = shapeTime(rc, (2 * Math.PI) / 3.1);
+  const flutter = Math.sin(t * 3.1 + id) * 0.5 + 0.5;
   const fw = (38 + 10 * flutter) * S;
   const top = -hgt + 6 * S, bot = -hgt * 0.42;
   const pts: Pt[] = [[2 * S, top], [2 * S, bot]];
@@ -48,9 +49,9 @@ function featherFlag(rc: RC, x: number, gy: number, hgt: number, col: RGB, id: n
     const f = 1 - i / 10;
     const yy = top + (bot - top) * f;
     const bulge = Math.sin(Math.pow(f, 0.8) * Math.PI) * fw * (0.6 + 0.4 * (1 - f)) + 4 * S;
-    pts.push([2 * S + bulge + Math.sin(f * 7 + rc.t * 4 + id) * 3 * S, yy]);
+    pts.push([2 * S + bulge + Math.sin(f * 7 + t * 4 + id) * 3 * S, yy]);
   }
-  const sail = cut(pts, id + rc.frame % 3, 0.9 * S, 20 * S);
+  const sail = cut(pts, id + shapeFrame(rc) % 3, 0.9 * S, 20 * S);
   group(rc, id, x, gy, () => {
     fillS(rc, pole, shade(pal, BASE.steel), 0.4);
     fillS(rc, sail, shade(pal, col), 0.8);

@@ -7,7 +7,7 @@ const D2R = Math.PI / 180;
 
 /** Peacock standing, feet at origin, about 160 units tall. `fan` 0..1 opens the tail, `scream` 0..1 opens the beak. */
 export function drawPeacock(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, fan: number, scream: number, light?: Lighting) {
-  const lit = makeLight(light);
+  const lit = makeLight(light, ctx);
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -68,7 +68,7 @@ export function drawPeacock(ctx: CanvasRenderingContext2D, x: number, y: number,
 
 /** An instant photo, centre at origin, 100 units wide at s = 1, showing a tiny crab. */
 export function drawPhoto(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, rot: number, seed: number, light?: Lighting) {
-  const lit = makeLight(light);
+  const lit = makeLight(light, ctx);
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
@@ -89,7 +89,7 @@ export function drawPhoto(ctx: CanvasRenderingContext2D, x: number, y: number, s
 
 /** The Team banner on two poles, centre at origin, 300 units wide. A crab and a year. */
 export function drawBanner(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, wave: number, light?: Lighting) {
-  const lit = makeLight(light);
+  const lit = makeLight(light, ctx);
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);

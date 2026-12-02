@@ -1,4 +1,4 @@
-import { type RC, type Pt, cut, cutCircle, geom, group, fillS, glow, sagPts, strip } from '../paper';
+import { type RC, type Pt, cut, cutCircle, geom, group, fillS, glow, sagPts, strip, glMode } from '../paper';
 import { css, mix, mul } from '../color';
 import { rnd } from '../rng';
 import { shade, BASE, FLAG_COLOURS } from '../palette';
@@ -74,7 +74,8 @@ function drawBunting(rc: RC) {
   ];
   const string = shade(pal, [240, 235, 220]);
   swags.forEach(([x0, y0, x1, y1, sag], si) => {
-    const sway = Math.sin(rc.t * 0.9 + si) * 5 * S;
+    // (Held still with WebGL, where a swaying string would be a new full-width piece every frame.)
+    const sway = glMode(rc) ? 0 : Math.sin(rc.t * 0.9 + si) * 5 * S;
     const pts = sagPts(x0, y0, x1, y1, sag + sway, 20);
     strip(rc, pts, 2000 + si, 2 * S, string, 0.4);
     const n = Math.max(6, Math.round((x1 - x0) / (62 * S)));

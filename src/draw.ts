@@ -1,6 +1,7 @@
 import { beatAt, timeOfBeat, type Timeline } from './timeline';
 import { cameraAt, shotIndexAt, type ShotList } from './video/shots';
 import { drawWorldSteps, type FrameInfo } from './video/world';
+import { isGL } from './gl/recorder';
 import { buildSong } from './video/song';
 import { drawClawdia, CLAWDIA_REST } from './props/clawdia';
 
@@ -61,6 +62,13 @@ export function makeRenderer(tl: Timeline, sl: ShotList): Renderer {
     *renderSteps(ctx, w, h, t) {
       const s = step(t);
       const { scene, cam } = cameraAt(sl, song, s.i, s.gb);
+      // With WebGL, draw pieces at the size this shot's tightest zoom (and beat punch) will show
+      // them, so they stay the same pieces while the camera pushes in.
+      if (isGL(ctx)) {
+        const sh = sl.shots[s.i];
+        const zMax = Math.max(1, sh.from.z, sh.to.z) * (1 + (sh.punch ?? 0));
+        (ctx as unknown as { rasterBoost: number }).rasterBoost = Math.max(1, zMax / Math.max(1, cam.z));
+      }
       const fi: FrameInfo = { gb: s.gb, ts: s.ts, frame: Math.round(s.ts * fps * 4), pulse: Math.exp(-(((s.gb % 1) + 1) % 1) * 5) };
       ctx.save();
       yield* drawWorldSteps(ctx, { cw: w, ch: h }, scene, cam, fi, song);

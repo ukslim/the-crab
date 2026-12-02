@@ -24,6 +24,8 @@ import { mateLook, lookalike, strangerLook, stewardLook } from './looks';
 import { sfx, initSfx, sfxState } from './sfx';
 import { Governor, startCap, runSlices, runAll, SLICE_BUDGET, DrawAhead, simulateSlowness, type Slices } from '../quality';
 import { Smooth } from '../rhythm/audio';
+import { paperSurface } from '../gl/surface';
+import { isGL, type GLRecorder } from '../gl/recorder';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -80,7 +82,8 @@ const store = {
 // ---------------------------------------------------------------- elements
 
 const canvas = $<HTMLCanvasElement>('c');
-const ctx = canvas.getContext('2d')!;
+/** The crowd and scenery: drawn with WebGL where it can (see gl/surface.ts), off screen first. */
+const surface = paperSurface(canvas);
 const mateC = $<HTMLCanvasElement>('mate');
 const mateX = mateC.getContext('2d')!;
 const singerC = $<HTMLCanvasElement>('singer');
@@ -90,10 +93,12 @@ const layer = document.createElement('canvas');
 const layerX = layer.getContext('2d')!;
 /** Off-page copies of the three canvases, where the next paper frame is drawn. */
 const offPage = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d')! }; };
-const backMain = offPage(), backCard = offPage(), backSinger = offPage();
+const backCard = offPage(), backSinger = offPage();
 interface Targets { main: CanvasRenderingContext2D; card: CanvasRenderingContext2D; singer: CanvasRenderingContext2D }
-const ON_PAGE: Targets = { main: ctx, card: mateX, singer: singerX };
-const OFF_PAGE: Targets = { main: backMain.x, card: backCard.x, singer: backSinger.x };
+/** Where the next frame goes: the crowd always via the surface; the card and screen on or off page. */
+const targets = (onPage: boolean): Targets => onPage
+  ? { main: surface.begin(), card: mateX, singer: singerX }
+  : { main: surface.begin(), card: backCard.x, singer: backSinger.x };
 
 // ---------------------------------------------------------------- layout
 
@@ -134,8 +139,8 @@ function computeLayout(): Layout {
   // Scenery: the reverse angle (looking out from the stage), zoomed so the field fills the crowd area.
   const K = Math.max(cw / 1920, ch / 1080, (ch - y0 + 40) / 400);
   const view: SceneView = { scale: K * dpr, tx: (cw / 2 + 960 * K) * dpr, ty: (ch - 1080 * K) * dpr, outW: Math.round(cw * dpr), outH: Math.round(ch * dpr), flip: true };
-  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
-  layer.width = backMain.c.width = canvas.width; layer.height = backMain.c.height = canvas.height;
+  surface.resize(Math.round(cw * dpr), Math.round(ch * dpr));
+  layer.width = canvas.width; layer.height = canvas.height;
   return { cw, ch, dpr, x0, x1, y0, sB, sF, yB, yF, rows, view };
 }
 
@@ -415,6 +420,21 @@ function drawRow(ctx: CanvasRenderingContext2D, fans: GFan[], gb: number, frame:
     bottom = Math.max(bottom, b.y + 20 * b.s);
   }
   if (!drawn.length) return;
+  const day = dayness();
+  const px = dpr * drawn[drawn.length - 1].b.s;
+  if (isGL(ctx)) {
+    // With WebGL the row's one soft shadow is a shadow group on the GPU (the same look).
+    const g = ctx as GLRecorder & CanvasRenderingContext2D;
+    g.beginShadowGroup(day > 0.5 ? 'rgba(70,40,20,0.35)' : 'rgba(5,5,25,0.5)', Math.max(1, 4 * px), 1.8 * px, 2.8 * px);
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const { f, pose, look, b } of drawn) {
+      drawFan(ctx, b.x, b.y, b.s, look, pose, { light, facing: 'front', seed: f.seed, shadow: false, night: 1 - day });
+    }
+    ctx.restore();
+    g.endShadowGroup();
+    return;
+  }
   const y0 = clamp(Math.floor(top * dpr), 0, layer.height), y1 = clamp(Math.ceil(bottom * dpr), 0, layer.height);
   if (y1 <= y0) return;
   layerX.setTransform(1, 0, 0, 1, 0, 0);
@@ -423,10 +443,8 @@ function drawRow(ctx: CanvasRenderingContext2D, fans: GFan[], gb: number, frame:
   for (const { f, pose, look, b } of drawn) {
     drawFan(layerX, b.x, b.y, b.s, look, pose, { light, facing: 'front', seed: f.seed, shadow: false, night: 1 - dayness() });
   }
-  const px = dpr * drawn[drawn.length - 1].b.s;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const day = dayness();
   ctx.shadowColor = day > 0.5 ? 'rgba(70,40,20,0.35)' : 'rgba(5,5,25,0.5)';
   ctx.shadowBlur = Math.max(1, 4 * px);
   ctx.shadowOffsetX = 1.8 * px;
@@ -520,14 +538,19 @@ function drawCrowdLights(ctx: CanvasRenderingContext2D, gb: number) {
     const sweep = Math.sin(gb * Math.PI / 4 + i * 1.7) * 0.5;
     const ox = cw * (i + 0.5) / n, oy = ch * 1.05;
     const ang = -Math.PI / 2 + sweep, len = ch * 1.3, w = 0.13;
-    const g = ctx.createLinearGradient(ox, oy, ox + Math.cos(ang) * len, oy + Math.sin(ang) * len);
+    // Along a rotated frame (the same wedge): drawn with WebGL, each beam is one cached piece.
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(ang);
+    const g = ctx.createLinearGradient(0, 0, len, 0);
     g.addColorStop(0, hexA(col, 0.28 * a));
     g.addColorStop(1, hexA(col, 0));
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(ox, oy);
-    ctx.lineTo(ox + Math.cos(ang - w) * len, oy + Math.sin(ang - w) * len);
-    ctx.lineTo(ox + Math.cos(ang + w) * len, oy + Math.sin(ang + w) * len);
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(-w) * len, Math.sin(-w) * len);
+    ctx.lineTo(Math.cos(w) * len, Math.sin(w) * len);
     ctx.closePath(); ctx.fill();
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -869,7 +892,9 @@ const sig = () => `${G.mode}|${G.round.foundAt}|${G.wrongMarks.at(-1)?.at ?? 0}|
 function drawNow(m: Music) {
   dirty = false;
   job = null;
-  runAll(renderSteps(ON_PAGE, m));
+  runAll(renderSteps(targets(true), m));
+  surface.end();
+  surface.present();
   shown = { step: m.frame, live: m.live };
   gov.paperFrame();
 }
@@ -890,7 +915,7 @@ function paper(now: number) {
   if (job && (job.round !== G.round || job.sig !== sig() || job.live !== m.live)) job = null;
   // A finished frame goes on when its moment comes (late, if the device couldn't keep up).
   if (job?.done && m.frame >= job.step) {
-    copyOn(ctx, backMain.c);
+    surface.present();
     if (G.mode !== 'title') { copyOn(mateX, backCard.c); copyOn(singerX, backSinger.c); }
     shown = { step: job.step, live: job.live };
     job = null;
@@ -901,18 +926,18 @@ function paper(now: number) {
     // Aim at the frame that will be due when this one is ready.
     const step = Math.max(shown.step + 1, Math.ceil((m.tau + ahead.lead) * FPS + 1e-6));
     job = {
-      gen: renderSteps(OFF_PAGE, musicOfStep(step, m.live)), done: false, step, live: m.live,
+      gen: renderSteps(targets(false), musicOfStep(step, m.live)), done: false, step, live: m.live,
       clock: G.clock + (step / FPS - m.tau), round: G.round, sig: sig(), started: now,
     };
   }
   if (job.done) return;
   const clock = G.clock;
   G.clock = job.clock;
-  try { runSlices(job, backMain.x, SLICE_BUDGET); }
+  try { runSlices(job, surface.flush, SLICE_BUDGET, surface.afterSlice); }
   catch (e) { job = null; throw e; } // never put a half-drawn frame on screen
   finally { G.clock = clock; }
   if (!job) return;
-  if (job.done) ahead.done(performance.now() / 1000 - job.started);
+  if (job.done) { surface.end(); ahead.done(performance.now() / 1000 - job.started); }
 }
 
 // ---------------------------------------------------------------- wiring

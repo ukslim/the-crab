@@ -11,7 +11,7 @@
 // keeps rotating the same way. See crowd.html for a demo of every part.
 
 import { drawClawdia, CLAWDIA_REST } from '../props/clawdia';
-import { type Lighting, makeLight, setPaperShadow, noShadow, drawSplitPin, hash01 } from '../singer/paper';
+import { type Lighting, makeLight, emissive, setPaperShadow, noShadow, drawSplitPin, hash01 } from '../singer/paper';
 
 export const HAIR_STYLES = ['short', 'long', 'bun', 'curly', 'shaved', 'bob', 'afro', 'mohawk', 'pigtails', 'ponytail', 'spiky', 'bald', 'braids'] as const;
 export const HATS = ['none', 'bucket', 'cap', 'beanie', 'sunhat', 'cowboy', 'bandana', 'visor', 'glowband', 'flowerband', 'claws'] as const;
@@ -411,7 +411,7 @@ export function drawFan(
   ctx: CanvasRenderingContext2D, x: number, y: number, scale: number,
   look: FanLook, pose: FanPose, opts: DrawFanOptions = {},
 ): void {
-  const lit = makeLight(opts.light);
+  const lit = makeLight(opts.light, ctx);
   const back = opts.facing === 'back';
   const seed = opts.seed ?? 0;
   ctx.save();
@@ -505,10 +505,11 @@ function drawLegs(ctx: CanvasRenderingContext2D, look: FanLook, lit: Lit, sh: ()
     sh();
     if (bare) {
       ctx.fillStyle = lit(look.skin);
-      rr(ctx, lx - 9, -96 + lift * 0.3, 18, 80, 6); ctx.fill();
+      // (The bob is a translation, not geometry: drawn with WebGL, a leg is the same piece every frame.)
+      ctx.save(); ctx.translate(0, lift * 0.3); rr(ctx, lx - 9, -96, 18, 80, 6); ctx.fill(); ctx.restore();
     } else {
       ctx.fillStyle = lit(look.bottom);
-      rr(ctx, lx - 10.5, -128 + lift * 0.5, 21, 112, 6); ctx.fill(); stroke();
+      ctx.save(); ctx.translate(0, lift * 0.5); rr(ctx, lx - 10.5, -128, 21, 112, 6); ctx.fill(); stroke(); ctx.restore();
     }
     sh();
     ctx.fillStyle = lit(look.boots);
@@ -774,8 +775,9 @@ function drawFace(ctx: CanvasRenderingContext2D, look: FanLook, pose: FanPose, l
     else if (pose.eyes === 'closed') { ctx.beginPath(); ctx.moveTo(x - 4, ey + 1); ctx.lineTo(x + 4, ey + 1); ctx.stroke(); }
     else if (pose.eyes === 'wide') {
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(x, ey, 4.6, 5.2, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(x + lx, ey - 1, 2.4, 0, Math.PI * 2); ctx.fill();
-    } else { ctx.beginPath(); ctx.ellipse(x + lx * 0.6, ey, 2.4, 3, 0, 0, Math.PI * 2); ctx.fill(); }
+      // (Where the eyes look is a translation, so a pupil is the same piece wherever it looks.)
+      ctx.fillStyle = ink; ctx.save(); ctx.translate(lx, 0); ctx.beginPath(); ctx.arc(x, ey - 1, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    } else { ctx.save(); ctx.translate(lx * 0.6, 0); ctx.beginPath(); ctx.ellipse(x, ey, 2.4, 3, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
   }
   // Brows.
   ctx.lineWidth = 1.8;
@@ -907,7 +909,7 @@ function drawHat(
       ctx.save();
       noShadow(ctx);
       if (night > 0.2) { ctx.shadowColor = g; ctx.shadowBlur = 12 * night; }
-      ctx.strokeStyle = night > 0.2 ? g : lit(g); ctx.lineWidth = 3.5;
+      ctx.strokeStyle = night > 0.2 ? emissive(ctx, g) : lit(g); ctx.lineWidth = 3.5;
       ctx.beginPath(); ctx.ellipse(0, hy - 6, 25, 25, 0, Math.PI * 1.03, Math.PI * 1.97); ctx.stroke();
       ctx.restore();
       break;
@@ -930,7 +932,8 @@ function drawHat(
       ctx.strokeStyle = lit('#222'); ctx.lineWidth = 3;
       ctx.beginPath(); ctx.ellipse(0, hy - 6, 24, 24, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
       for (const s of [-1, 1]) {
-        const wob = 6 * Math.sin(pose.bob * 0.4 + s);
+        // In half-unit steps, so the springs are a few shapes the WebGL atlas can keep.
+        const wob = Math.round(12 * Math.sin(pose.bob * 0.4 + s)) / 2;
         const tx = s * 22 + wob * 0.4, ty = hy - 52 - Math.abs(wob) * 0.3;
         ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(s * 14, hy - 24);
@@ -1011,7 +1014,7 @@ function drawProp(ctx: CanvasRenderingContext2D, prop: Prop, lit: Lit, sh: () =>
       ctx.fillStyle = lit('#1d1d2b');
       rr(ctx, -9, -30, 18, 32, 3); ctx.fill();
       noShadow(ctx);
-      ctx.fillStyle = opts.screen ?? '#9ad1ff';
+      ctx.fillStyle = emissive(ctx, opts.screen ?? '#9ad1ff');
       rr(ctx, -7, -28, 14, 26, 2); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(-5, -26, 4, 22);
       break;

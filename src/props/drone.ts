@@ -1,7 +1,7 @@
 // A paper quadcopter drone with an optional scanning beam.
 // Units: origin at the body centre, y down, about 170 units across the rotors.
 
-import { type Lighting, makeLight, setPaperShadow, noShadow } from '../singer/paper';
+import { type Lighting, makeLight, setPaperShadow, noShadow, emissive } from '../singer/paper';
 
 export interface DronePose {
   /** Body roll in degrees. */
@@ -42,7 +42,7 @@ export function drawDroneBeam(ctx: CanvasRenderingContext2D, x: number, y: numbe
 }
 
 export function drawDrone(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, pose: DronePose, light?: Lighting, frame = 0) {
-  const lit = makeLight(light);
+  const lit = makeLight(light, ctx);
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
@@ -83,11 +83,11 @@ export function drawDrone(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.fillStyle = lit('#1b2230');
   ctx.beginPath(); ctx.roundRect(-18, 2, 36, 12, 3); ctx.fill();
   if (pose.display === 'scan') {
-    ctx.fillStyle = '#7dffcf';
+    ctx.fillStyle = emissive(ctx, '#7dffcf');
     const k = frame % 4;
     for (let i = 0; i < 4; i++) ctx.fillRect(-15 + i * 8, 5, 6, i === k ? 6 : 3);
   } else if (pose.display === 'tick') {
-    ctx.strokeStyle = '#7dffcf'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    ctx.strokeStyle = emissive(ctx, '#7dffcf'); ctx.lineWidth = 2.5; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(-5, 8); ctx.lineTo(-1, 12); ctx.lineTo(7, 4); ctx.stroke();
   } else if (pose.display === 'blank') {
     ctx.fillStyle = '#c9ccd2';
@@ -95,16 +95,16 @@ export function drawDrone(ctx: CanvasRenderingContext2D, x: number, y: number, s
   }
   // Nav LEDs.
   const on = frame % 6 < 3;
-  ctx.fillStyle = on ? '#ff4d4d' : '#7a2a2a';
+  ctx.fillStyle = emissive(ctx, on ? '#ff4d4d' : '#7a2a2a');
   ctx.beginPath(); ctx.arc(-78, -1, 4, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = on ? '#5cff8d' : '#2a6a3a';
+  ctx.fillStyle = emissive(ctx, on ? '#5cff8d' : '#2a6a3a');
   ctx.beginPath(); ctx.arc(78, -1, 4, 0, Math.PI * 2); ctx.fill();
   // Camera eye.
   sh();
   ctx.fillStyle = lit('#2b303b');
   ctx.beginPath(); ctx.arc(0, 20, 11, 0, Math.PI * 2); ctx.fill();
   noShadow(ctx);
-  ctx.fillStyle = pose.beam > 0.1 ? '#9dffe0' : '#5a7bd8';
+  ctx.fillStyle = emissive(ctx, pose.beam > 0.1 ? '#9dffe0' : '#5a7bd8');
   ctx.beginPath(); ctx.arc(0, 22, 5, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.7)';
   ctx.beginPath(); ctx.arc(-2, 20, 1.6, 0, Math.PI * 2); ctx.fill();

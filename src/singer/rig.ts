@@ -553,7 +553,7 @@ export function drawSinger(
   opts: DrawSingerOptions = {},
 ): void {
   const S = getShapes();
-  const lightFn = makeLight(opts.light);
+  const lightFn = makeLight(opts.light, ctx);
   const C: Lit = k => lightFn(PALETTE[k]);
   ctx.save();
   const base = ctx.getTransform();
